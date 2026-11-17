@@ -40,12 +40,12 @@ from window_rules import apply_outcome, trusted_window_end  # noqa: E402 - same 
 # for constants, which under load outlasts the limit that check allows even
 # without a deadline.
 settings.register_profile(
-    "fuzz_gate_deterministic",
+    "deterministic",
     derandomize=True,
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
-settings.load_profile("fuzz_gate_deterministic")
+settings.load_profile("deterministic")
 
 # Restated, not derived: a floor computed from discovery would compare discovery against
 # itself and pass for an empty suite. A change that adds a grouped file adds its row.

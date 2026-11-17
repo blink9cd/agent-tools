@@ -2,6 +2,27 @@
 
 Notable changes to this project, newest first.
 
+## 0.3.2 - 2026-11-17
+
+### Fixed
+
+- The remote session reviver carries the previous run's pinged, flagged, on, and recent
+  sessions forward by full session ID alone, never by title. Many sessions share a title,
+  and a title can change, so a match by title could carry one session's state onto
+  another. A report row that does not give one full session ID adds nothing, the summary
+  lines under the table, which name titles only, are never read as a set, and the report
+  now gives every session its own row with its full ID.
+
+### Changed
+
+- `bounded_run.md` records that the Windows job-object path, its three live tests
+  included, now passes on a Windows runner at 100% branch coverage, where it said before
+  that the path had not yet run on Windows.
+- Tests and comments only, with no behavior change: the property tests load a Hypothesis
+  profile renamed `deterministic`, a raw right-to-left override in a `stdio_utf8` test is
+  written as its escape, unused `noqa` comments are removed, and comments and docstrings
+  gain serial commas.
+
 ## 0.3.1 - 2026-11-10
 
 ### Changed

@@ -144,6 +144,9 @@ diff SKILL.md "$HOME/.claude/scheduled-tasks/remote-session-reviver/SKILL.md"
 Read the task's latest run, either from its **Scheduled** entry in the app's sidebar or by asking
 Claude in any session to `list_task_runs` for `remote-session-reviver` and read that run's events.
 The report's table lists each session's `remoteControlActive` and whether it was pinged; a
-session pinged in one run should show Remote Control on in the next. Each run also archives the
+session pinged in one run should show Remote Control on in the next. The table gives each session
+its own row and its full ID, because the next run carries its pinged, flagged, on, and recent
+sessions forward by ID alone: many sessions share a title, so a match by title could carry one
+session's state onto another. Each run also archives the
 task's earlier runs, matched by ID from the task's own run list, so no other session is ever
 archived.
