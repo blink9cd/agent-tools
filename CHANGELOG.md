@@ -2,6 +2,50 @@
 
 Notable changes to this project, newest first.
 
+## 0.4.0 - 2026-12-07
+
+### Added
+
+- The remote session reviver touches `$HOME/.claude/scheduled-tasks/remote-session-reviver/heartbeat`
+  at the end of each run before writing its report, so an external monitor can check its
+  modification time to see that the task ran.
+- `bounded_run` adds `memory_limit=` (bytes) to cap a child's process tree in memory on
+  macOS and Linux, failing closed when memory cannot be read and raising
+  `MemoryLimitExceeded`.
+- `bounded_run` adds `stream_bounded`, a streaming context manager under the same timeout,
+  tree-kill, and memory-limit bounds, with `TreeObserver` exposing the watched child's PID
+  and watchdog verdict.
+- `os_schedule_gen`'s `build_launchd_plist` accepts `environment=` to add
+  `EnvironmentVariables` entries beside `PATH` and `apps=` (with `associated_entry`) to set
+  `AssociatedBundleIdentifiers`.
+- `usage_window_primer`'s `build_plist` accepts an optional `environment` mapping for
+  `EnvironmentVariables`.
+
+### Changed
+
+- The remote session reviver skips runs of any scheduled task (any session whose working
+  directory contains `/.claude/scheduled-tasks/`). When a refusal says a hook rewrote an
+  `archive_session` call and quotes the rewritten input, the reviver verifies that the
+  quoted input keeps the same `session_id` (in its own run list) and adds only the
+  `"session"` label field before resending it once.
+- `bounded_run` removes the unused `tree_footprint` helper.
+
+### Fixed
+
+- `usage_window_primer`'s Windows backend validates that `SYSTEMROOT` is a local
+  drive-rooted path (falling back to `C:\Windows` for empty, relative, or UNC values) when
+  resolving `schtasks.exe`, and `build_primer_task_xml` refuses XML 1.0 control characters
+  in the command, script, state directory, and user fields.
+- `bounded_run` rejects non-finite or non-positive timeouts before spawning, and hardens
+  `stream_bounded` and the memory watchdog against interrupted tree kills, mid-walk memory
+  breaches, deadline races, and missing-root grace timing.
+
+### Documentation
+
+- Updated `README.md`, `pyproject.toml`, `remote_session_reviver.md`, and
+  `os_schedule_gen.md` for the new options and standalone readers, and templated `mktemp`
+  invocations in sample commands.
+
 ## 0.3.2 - 2026-11-17
 
 ### Fixed

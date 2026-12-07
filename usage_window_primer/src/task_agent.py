@@ -34,10 +34,10 @@ from launch_agent import CONFIRM_ATTEMPTS, CONFIRM_INTERVAL_SECONDS
 from process_run import Runner
 from os_schedule_gen import AtLogon, RepeatEvery, render_task_xml
 
-# The task-path check os_schedule_gen's build_task_xml applies; render_task_xml, which
-# this task uses, escapes the name but does not refuse it. It is in os_schedule_gen's
-# private src/, which the import above has put on sys.path.
-from sched_escape import refuse_bad_task_name
+# The task-path and control-character checks os_schedule_gen's build_task_xml applies;
+# render_task_xml, which this task uses, escapes values but does not refuse them. Both
+# live in os_schedule_gen's private src/, which the import above has put on sys.path.
+from sched_escape import refuse_bad_task_name, refuse_task_controls
 from scheduler import AgentError, InstallRequest, validate_poll_minutes
 from state_store import write_bytes_atomic
 
@@ -85,9 +85,17 @@ def pythonw_beside(python: str, is_file: Callable[[Path], bool] = Path.is_file) 
 
 
 def schtasks_path(environ: Mapping[str, str]) -> str:
-    r"""``%SYSTEMROOT%\System32\schtasks.exe``, from *environ*; an empty value is unset."""
-    root = environ.get(SYSTEM_ROOT_VARIABLE, "") or SYSTEM_ROOT_FALLBACK
-    return str(PureWindowsPath(root) / "System32" / "schtasks.exe")
+    r"""``%SYSTEMROOT%\System32\schtasks.exe``, from *environ*; non-local values fall back."""
+    raw = environ.get(SYSTEM_ROOT_VARIABLE, "")
+    candidate = PureWindowsPath(raw) if raw else None
+    if (
+        candidate is None
+        or not candidate.is_absolute()
+        or len(candidate.drive) != 2
+        or candidate.drive[1] != ":"
+    ):
+        candidate = PureWindowsPath(SYSTEM_ROOT_FALLBACK)
+    return str(candidate / "System32" / "schtasks.exe")
 
 
 def logon_user(environ: Mapping[str, str]) -> str:
@@ -117,7 +125,14 @@ def build_primer_task_xml(
     A *task_name* that is not a ``\Folder\Task`` path raises ValueError, as
     os_schedule_gen's ``build_task_xml`` does.
     """
-    refuse_bad_task_name(task_name)
+    refuse_task_controls(
+        pythonw,
+        request.script,
+        ("--mode", "tick", "--state-dir", str(request.state_dir)),
+        task_name=task_name,
+        working_directory=str(request.state_dir),
+        user=user,
+    )
     # Floored to the minute so the repeat slots fall on whole minutes, as launchd's do.
     start = now_local.replace(second=0, microsecond=0)
     arguments = subprocess.list2cmdline(

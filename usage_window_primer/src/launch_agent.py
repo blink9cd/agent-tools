@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import plistlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from process_run import Runner
@@ -65,8 +65,18 @@ def calendar_minutes(poll_minutes: int) -> list[int]:
     return list(range(0, MINUTES_PER_HOUR, poll_minutes))
 
 
-def build_plist(python: str, script: str, state_dir: Path, poll_minutes: int) -> bytes:
-    """The agent plist: one tick of *script* on every poll slot, and one at load."""
+def build_plist(
+    python: str,
+    script: str,
+    state_dir: Path,
+    poll_minutes: int,
+    environment: Mapping[str, str] | None = None,
+) -> bytes:
+    """The agent plist: one tick of *script* on every poll slot, and one at load.
+
+    A non-empty *environment* becomes the job's ``EnvironmentVariables``; an empty or
+    absent one writes no such key, so the job inherits launchd's environment unchanged.
+    """
     job: dict[str, object] = {
         "Label": LAUNCHD_LABEL,
         "ProgramArguments": [
@@ -84,6 +94,8 @@ def build_plist(python: str, script: str, state_dir: Path, poll_minutes: int) ->
         "StandardOutPath": str(state_dir / STDOUT_FILENAME),
         "StandardErrorPath": str(state_dir / STDERR_FILENAME),
     }
+    if environment:
+        job["EnvironmentVariables"] = dict(environment)
     return plistlib.dumps(job, sort_keys=True)
 
 

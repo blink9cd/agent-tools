@@ -135,6 +135,37 @@ class TaskXmlTest(unittest.TestCase):
     def test_execution_time_limit_is_ten_minutes(self) -> None:
         self.assertEqual(self._text("t:Settings/t:ExecutionTimeLimit"), "PT10M")
 
+    def test_control_character_in_task_field_is_refused(self) -> None:
+        # Regression: render_task_xml escapes XML markup but does not refuse C0 controls
+        # that XML 1.0 forbids, so build_primer_task_xml must reject them up front.
+        cases = [
+            ("pythonw", _FAKE_PYTHONW + "\x00", _FAKE_USER, self.request),
+            ("user", _FAKE_PYTHONW, "DOMAIN\\bad\x0buser", self.request),
+            (
+                "script",
+                _FAKE_PYTHONW,
+                _FAKE_USER,
+                InstallRequest(_FAKE_PYTHON, "C:/fake/bad\x0b.py", self.state_dir, 5),
+            ),
+            (
+                "state_dir",
+                _FAKE_PYTHONW,
+                _FAKE_USER,
+                InstallRequest(
+                    _FAKE_PYTHON,
+                    self.request.script,
+                    Path("C:/fake/bad\x00dir"),
+                    5,
+                ),
+            ),
+        ]
+        for label, pythonw, user, request in cases:
+            with self.subTest(field=label):
+                with self.assertRaises(ValueError):
+                    build_primer_task_xml(
+                        request, pythonw=pythonw, user=user, now_local=_NOW
+                    )
+
 
 class ValidationTest(unittest.TestCase):
     """pythonw.exe and the logon user, read before anything is written or run."""
@@ -179,6 +210,16 @@ class SchtasksPathTest(unittest.TestCase):
             with self.subTest(environ=environ):
                 self.assertEqual(
                     schtasks_path(environ), "C:\\Windows\\System32\\schtasks.exe"
+                )
+
+    def test_a_relative_or_unc_system_root_falls_back_to_the_default(self) -> None:
+        # Regression: a relative or UNC SYSTEMROOT would run schtasks.exe from CWD or a
+        # remote share instead of the local Windows directory.
+        for bad in (".", "relative\\Windows", "\\\\attacker\\share\\Windows"):
+            with self.subTest(system_root=bad):
+                self.assertEqual(
+                    schtasks_path({"SYSTEMROOT": bad}),
+                    "C:\\Windows\\System32\\schtasks.exe",
                 )
 
     def test_the_backend_runs_that_path(self) -> None:

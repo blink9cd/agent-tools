@@ -157,7 +157,8 @@ The full steps, including how to reach the hidden `~/.claude` folder in the pick
 
 Each run lists your sessions, pings the ones with Remote Control off that have been idle for an
 hour or more, flags any that a ping already failed to bring back, archives its own earlier runs,
-and ends with a short report. Each run is a small Haiku session, mostly cached input (about
+touches a `heartbeat` file in the task's folder for external monitoring, and ends with a short
+report. Each run is a small Haiku session, mostly cached input (about
 410,000 tokens), run 24 times a day. It uses your plan's usage like any other session, so check
 it fits before installing.
 

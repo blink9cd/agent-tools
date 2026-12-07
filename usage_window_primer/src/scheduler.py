@@ -85,7 +85,11 @@ def default_state_dir(home: Path, environ: Mapping[str, str], platform: str) -> 
 
 
 def select_backend(
-    platform: str, *, run: Runner, home: Path, environ: Mapping[str, str]
+    platform: str,
+    *,
+    run: Runner,
+    home: Path,
+    environ: Mapping[str, str],
 ) -> SchedulerBackend:
     """The backend for *platform*: Task Scheduler on win32, launchd everywhere else.
 

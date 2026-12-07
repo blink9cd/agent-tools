@@ -114,6 +114,24 @@ class PlistTest(unittest.TestCase):
         job = plistlib.loads(build_plist("p", "s", Path("/opt/fake/state"), 5))
         self.assertNotIn("StartInterval", job)
 
+    def test_plist_carries_the_environment_it_is_given(self) -> None:
+        environment = {"TMPDIR": "/opt/fake/scratch/tmp"}
+        job = plistlib.loads(
+            build_plist("p", "s", Path("/opt/fake/state"), 5, environment)
+        )
+        self.assertEqual(job["EnvironmentVariables"], environment)
+
+    def test_an_empty_environment_writes_no_environment_key(self) -> None:
+        # Unrouted, the plist stays exactly what it was before routing existed, so the
+        # agent inherits launchd's own environment unchanged.
+        unrouted: tuple[dict[str, str] | None, ...] = (None, {})
+        for environment in unrouted:
+            with self.subTest(environment=environment):
+                job = plistlib.loads(
+                    build_plist("p", "s", Path("/opt/fake/state"), 5, environment)
+                )
+                self.assertNotIn("EnvironmentVariables", job)
+
 
 class UserDomainTest(unittest.TestCase):
     """The GUI domain comes from `id -u`."""

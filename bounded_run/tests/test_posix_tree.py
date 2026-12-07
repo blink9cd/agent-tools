@@ -376,7 +376,7 @@ class TakeSnapshotTests(unittest.TestCase):
             # production caller is `kill_tree_posix`. On Windows `communicate` reads stdout
             # in a helper thread that keeps blocking in its read past the timeout, holding
             # the stream's lock, so the abandon's close waits for the child to exit: with a
-            # kill that never lands, the stand-in's full 60 s (CI run 41509444392).
+            # kill that never lands, the stand-in's full 60 s.
             self.skipTest("the post-kill abandon is POSIX; win32 kills through a job")
         _UnkillablePopen.started.clear()
         self.addCleanup(_UnkillablePopen.end_every_child)

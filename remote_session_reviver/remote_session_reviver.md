@@ -22,6 +22,14 @@ app remembers as on, so a session that never had it, or had it off before it sto
 however often it is pinged (seen 2026-10-21: no `rcAutoEnable` verdict for it at all). Turning
 its switch on once is enough; the app remembers it from then on.
 
+A run never pings another scheduled task's run, its own earlier runs included: any session
+whose folder is under `.claude/scheduled-tasks/` is skipped, since an unattended run never
+needs the phone, and a ping only wakes it to repeat a stale report. If you use a hook that
+rewrites a run's `archive_session` call and the refusal quotes the input it produced, the run
+checks that the quoted input keeps the same `session_id` (in its own run list) and adds only
+the `"session"` label field before sending it once more; any other refused archive is not
+retried.
+
 A session you finished and archived from the phone is left alone, provided the last line of
 its wrap-up is exactly `Wrapped up: ready to archive.` Archiving from the phone does not
 archive the desktop session: it only ends Remote Control (the log shows `bridge_state: "failed"
@@ -111,7 +119,7 @@ and others are stopped again.
    - **Model: Haiku.** The work is mechanical, and each run's result is checked by the next
      run's report, so a larger model buys nothing.
    - **Folder: the task's own folder,** `~/.claude/scheduled-tasks/remote-session-reviver`, not a
-     repository: a run reads no files, and a repository's instruction files would be re-read on
+     repository: a run reads no repository files and writes only its heartbeat, and a repository's instruction files would be re-read on
      every one of its model calls. The folder picker hides `~/.claude`; open that folder in
      Finder (**Go → Go to Folder…**) and drag its title-bar icon onto the picker.
 3. Replace its prompt with this folder's `SKILL.md` (*Sync*).
@@ -138,6 +146,16 @@ again after any such save. To check that they match:
 ```bash
 diff SKILL.md "$HOME/.claude/scheduled-tasks/remote-session-reviver/SKILL.md"
 ```
+
+## Heartbeat
+
+Step 9 of the run touches `$HOME/.claude/scheduled-tasks/remote-session-reviver/heartbeat`
+just before the report is written, whatever happened above, so an external monitor can see
+that the task ran. The file is empty; only its mtime matters (for an hourly schedule, an mtime
+older than 2 hours indicates a missed run). The step is part of the
+installed prompt only: it takes effect when `SKILL.md` is re-synced (*Sync* above), and until
+then the heartbeat file does not advance. The touch is the one exception to the prompt's
+no-files, no-shell rule, and a failed touch is noted in the report and does not fail the run.
 
 ## Verify
 

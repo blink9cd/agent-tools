@@ -29,8 +29,10 @@ def refuse_bad_clock(hour: int, minute: int) -> None:
     plist would carry ``<true/>``.
     """
     for name, value in (("hour", hour), ("minute", minute)):
-        if isinstance(value, bool):
-            raise ValueError(f"{name} must be an int, not a bool: {value!r}")
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(
+                f"{name} must be an int, not {type(value).__name__}: {value!r}"
+            )
     if not 0 <= hour <= _MAX_HOUR:
         raise ValueError(f"hour must be 0-{_MAX_HOUR}: {hour!r}")
     if not 0 <= minute <= _MAX_MINUTE:

@@ -388,7 +388,10 @@ def _validate_install(
 def _backend(seams: Seams) -> SchedulerBackend:
     """The scheduler backend this platform uses, wired to the injected seams."""
     return select_backend(
-        seams.platform, run=seams.run, home=seams.home, environ=seams.environ
+        seams.platform,
+        run=seams.run,
+        home=seams.home,
+        environ=seams.environ,
     )
 
 

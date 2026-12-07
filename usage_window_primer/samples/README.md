@@ -12,7 +12,7 @@ newer. Each run copies the
 sample state into a fresh scratch directory, so the recipe is safe to run twice:
 
 ```bash
-dir=$(mktemp -d)
+dir=$(mktemp -d "${TMPDIR:-/tmp}/usage_window_primer.XXXXXX")
 cp -R usage_window_primer/samples/state_dir/. "$dir"
 python usage_window_primer/usage_window_primer.py --mode tick --state-dir "$dir" --ping-output-file usage_window_primer/samples/ping_output_ok.jsonl
 cat "$dir/state.json"
@@ -38,7 +38,7 @@ wording is illustrative; the real text was not captured. The same recipe, pointe
 exits 1 and writes one log line:
 
 ```bash
-dir=$(mktemp -d)
+dir=$(mktemp -d "${TMPDIR:-/tmp}/usage_window_primer.XXXXXX")
 cp -R usage_window_primer/samples/state_dir/. "$dir"
 python usage_window_primer/usage_window_primer.py --mode tick --state-dir "$dir" --ping-output-file usage_window_primer/samples/ping_output_error.jsonl
 cat "$dir/usage_window_primer.log"
