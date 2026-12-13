@@ -26,6 +26,7 @@ from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_OK,
+    OUTCOME_SIGNED_OUT,
     describe_last_event,
     parse_ping_output,
 )
@@ -95,7 +96,7 @@ class ParsePingOutputTest(unittest.TestCase):
 
     def test_error_result_with_success_subtype_names_the_cli_message(self) -> None:
         outcome = parse_ping_output(stream(SYSTEM_INIT, CLI_ERROR_RESULT))
-        self.assertEqual(outcome.kind, OUTCOME_FAILED)
+        self.assertEqual(outcome.kind, OUTCOME_SIGNED_OUT)
         self.assertEqual(outcome.detail, "CLI error: OAuth session expired")
 
     def test_error_result_with_success_subtype_and_no_message(self) -> None:

@@ -29,6 +29,8 @@ _STDIO_UTF8 = Path(stdio_utf8.__file__)
 #: usage_window_primer.py's own bootstrap reaches help_formatter, and importing usage_window_primer here would
 #: run it; the library sits beside stdio_utf8, directly under the repository root.
 _HELP_FORMATTER = _STDIO_UTF8.parent.parent / "help_formatter" / "help_formatter.py"
+_STATUS_PAGE_KIT = _STDIO_UTF8.parent.parent / "status_page_kit" / "status_page_kit.py"
+_ATOMIC_WRITE = _STDIO_UTF8.parent.parent / "atomic_write" / "atomic_write.py"
 
 #: A generous ceiling for the child: a hung CLI must fail this suite, never hang it.
 _CHILD_TIMEOUT_SECONDS = 60.0
@@ -89,6 +91,8 @@ class PlantedAncestorTest(unittest.TestCase):
                 _STDIO_UTF8,
                 _HELP_FORMATTER,
                 Path(bounded_run.__file__),
+                _STATUS_PAGE_KIT,
+                _ATOMIC_WRITE,
             ):
                 # The real copy where the repository keeps it, and a WORKING decoy above
                 # the checkout, so a wrong resolution still runs and leaves its mark.

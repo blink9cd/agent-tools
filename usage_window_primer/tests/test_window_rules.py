@@ -16,11 +16,16 @@ from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_OK,
+    OUTCOME_SIGNED_OUT,
     PingOutcome,
     parse_ping_output,
 )
-from state_store import EMPTY_STATE, PrimerState  # noqa: E402 - same bootstrap
+from state_store import (  # noqa: E402 - same bootstrap
+    EMPTY_TARGET_STATE,
+    TargetState,
+)
 from window_rules import (  # noqa: E402 - same bootstrap
+    OUTCOME_WEEKLY_GUARDED,
     SOURCE_ESTIMATED,
     SOURCE_MANUAL,
     SOURCE_SERVER,
@@ -28,8 +33,10 @@ from window_rules import (  # noqa: E402 - same bootstrap
     WINDOW_LENGTH,
     TickAction,
     apply_outcome,
+    apply_weekly_guard,
     decide_tick,
     duration_text,
+    is_weekly_guarded,
     next_ping_due,
     parse_user_datetime,
     record_manual_last_run,
@@ -40,8 +47,14 @@ _NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 _HOUR = timedelta(hours=1)
 _RESET = datetime(2026, 1, 1, 18, 0, tzinfo=UTC)
 # Its last attempt succeeded, so the attempt and the success are the same moment.
-_PRIOR = PrimerState(
-    _NOW - _HOUR, SOURCE_SERVER, _NOW - 6 * _HOUR, "ok", 3, _NOW - 6 * _HOUR
+_PRIOR = TargetState(
+    _NOW - _HOUR,
+    SOURCE_SERVER,
+    _NOW - 6 * _HOUR,
+    _NOW - 6 * _HOUR,
+    "ok",
+    3,
+    None,
 )
 
 
@@ -82,15 +95,16 @@ class ApplyOutcomeTest(unittest.TestCase):
             _PRIOR, PingOutcome(OUTCOME_OK, _RESET, "ping succeeded"), _NOW
         )
         self.assertEqual(
-            state, PrimerState(_RESET, SOURCE_SERVER, _NOW, OUTCOME_OK, 0, _NOW)
+            state,
+            TargetState(_RESET, SOURCE_SERVER, _NOW, _NOW, OUTCOME_OK, 0, None),
         )
 
     def test_a_success_without_a_reported_end_estimates_five_hours(self) -> None:
         state = apply_outcome(
             _PRIOR, PingOutcome(OUTCOME_OK, None, "ping succeeded"), _NOW
         )
-        expected = PrimerState(
-            _NOW + WINDOW_LENGTH, SOURCE_ESTIMATED, _NOW, OUTCOME_OK, 0, _NOW
+        expected = TargetState(
+            _NOW + WINDOW_LENGTH, SOURCE_ESTIMATED, _NOW, _NOW, OUTCOME_OK, 0, None
         )
         self.assertEqual(state, expected)
 
@@ -99,7 +113,7 @@ class ApplyOutcomeTest(unittest.TestCase):
         state = apply_outcome(_PRIOR, outcome, _NOW)
         self.assertEqual(
             state,
-            PrimerState(_RESET, SOURCE_SERVER, _NOW, OUTCOME_LIMITED, 0, _NOW),
+            TargetState(_RESET, SOURCE_SERVER, _NOW, _NOW, OUTCOME_LIMITED, 0, None),
         )
 
     def test_a_failure_keeps_the_window_and_counts(self) -> None:
@@ -115,9 +129,23 @@ class ApplyOutcomeTest(unittest.TestCase):
             (state.last_outcome, state.consecutive_failures), (OUTCOME_FAILED, 4)
         )
 
+    def test_signed_out_keeps_window_and_records_since(self) -> None:
+        first = apply_outcome(
+            _PRIOR, PingOutcome(OUTCOME_SIGNED_OUT, None, "please log in"), _NOW
+        )
+        self.assertEqual(first.last_outcome, OUTCOME_SIGNED_OUT)
+        self.assertEqual(first.consecutive_failures, 0)
+        self.assertEqual(first.signed_out_since, _NOW)
+        later = apply_outcome(
+            first,
+            PingOutcome(OUTCOME_SIGNED_OUT, None, "still logged out"),
+            _NOW + _HOUR,
+        )
+        self.assertEqual(later.signed_out_since, _NOW)
+
     def test_a_manual_last_run_sets_a_five_hour_end(self) -> None:
         last_run = _NOW - 2 * _HOUR
-        state = record_manual_last_run(EMPTY_STATE, last_run)
+        state = record_manual_last_run(EMPTY_TARGET_STATE, last_run)
         self.assertEqual(state.window_ends_at, last_run + WINDOW_LENGTH)
         self.assertEqual(
             (state.window_end_source, state.last_ping_at), (SOURCE_MANUAL, last_run)
@@ -127,6 +155,57 @@ class ApplyOutcomeTest(unittest.TestCase):
         # An operator-reported ping was not sent by this tool, so the attempt stays put.
         state = record_manual_last_run(_PRIOR, _NOW - 2 * _HOUR)
         self.assertEqual(state.last_attempt_at, _PRIOR.last_attempt_at)
+
+
+class WeeklyGuardTest(unittest.TestCase):
+    """Weekly guard checks and state transitions."""
+
+    def test_weekly_guard_skips_at_or_below_floor(self) -> None:
+        self.assertTrue(is_weekly_guarded(0.0, 0.0))
+        self.assertTrue(is_weekly_guarded(0.05, 0.05))
+        self.assertFalse(is_weekly_guarded(0.06, 0.05))
+        self.assertFalse(is_weekly_guarded(None, 0.0))
+
+    def test_apply_weekly_guard_records_outcome_without_incrementing_failures(
+        self,
+    ) -> None:
+        weekly_reset = _NOW + timedelta(days=2)
+        state = apply_weekly_guard(
+            _PRIOR,
+            checked_at=_NOW,
+            five_hour_remaining=0.8,
+            weekly_remaining=0.05,
+            weekly_resets_at=weekly_reset,
+        )
+        self.assertEqual(state.last_outcome, OUTCOME_WEEKLY_GUARDED)
+        self.assertEqual(state.consecutive_failures, _PRIOR.consecutive_failures)
+        self.assertEqual(state.last_attempt_at, _NOW)
+        self.assertEqual(state.last_ping_at, _PRIOR.last_ping_at)
+        self.assertIsNone(state.window_ends_at)
+        self.assertIsNone(state.window_end_source)
+        self.assertEqual(state.five_hour_remaining, 0.8)
+        self.assertEqual(state.weekly_remaining, 0.05)
+        self.assertEqual(state.weekly_resets_at, weekly_reset)
+
+    def test_apply_weekly_guard_clears_signed_out_since_on_recovery(self) -> None:
+        signed_out = TargetState(
+            _PRIOR.window_ends_at,
+            _PRIOR.window_end_source,
+            _PRIOR.last_ping_at,
+            _NOW - _HOUR,
+            OUTCOME_SIGNED_OUT,
+            0,
+            _NOW - _HOUR,
+        )
+        state = apply_weekly_guard(
+            signed_out,
+            checked_at=_NOW,
+            five_hour_remaining=0.5,
+            weekly_remaining=0.0,
+            weekly_resets_at=_NOW + timedelta(days=1),
+        )
+        self.assertEqual(state.last_outcome, OUTCOME_WEEKLY_GUARDED)
+        self.assertIsNone(state.signed_out_since)
 
 
 class TrustedWindowEndTest(unittest.TestCase):

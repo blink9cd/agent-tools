@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _cli_fakes import PRIVATE_DIR_MODE as _PRIVATE_DIR_MODE  # noqa: E402 - import follows the sys.path bootstrap above
 from _cli_fakes import make_seams  # noqa: E402 - same bootstrap
-from usage_window_primer import EXIT_FAILED, EXIT_OK, main  # noqa: E402 - same bootstrap
+from failure_alert import OSASCRIPT  # noqa: E402 - same bootstrap
+from usage_window_primer import EXIT_OK, main  # noqa: E402 - same bootstrap
 
 _SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 # The estimate a tick records when it refuses a reported window end.
@@ -45,13 +46,18 @@ class SamplesTest(unittest.TestCase):
         expected = json.loads(
             (_SAMPLES / "expected_state.json").read_text(encoding="utf-8")
         )
-        ran_at = datetime.fromisoformat(actual["last_attempt_at"])
-        self.assertEqual(actual["last_ping_at"], actual["last_attempt_at"])
+        ran_at = datetime.fromisoformat(actual["targets"]["claude"]["last_attempt_at"])
         self.assertEqual(
-            datetime.fromisoformat(actual["window_ends_at"]), ran_at + _WINDOW_LENGTH
+            actual["targets"]["claude"]["last_ping_at"],
+            actual["targets"]["claude"]["last_attempt_at"],
+        )
+        self.assertEqual(
+            datetime.fromisoformat(actual["targets"]["claude"]["window_ends_at"]),
+            ran_at + _WINDOW_LENGTH,
         )
         for moment in ("last_ping_at", "last_attempt_at", "window_ends_at"):
-            del actual[moment], expected[moment]
+            del actual["targets"]["claude"][moment]
+            del expected["targets"]["claude"][moment]
         self.assertEqual(actual, expected)
         self.assertEqual(runner.commands(), [])
 
@@ -60,7 +66,9 @@ class SamplesTest(unittest.TestCase):
             state_dir = Path(tmp) / "state"
             shutil.copytree(_SAMPLES / "state_dir", state_dir)
             state_dir.chmod(_PRIVATE_DIR_MODE)
-            seams, runner, _out, _err = make_seams(Path(tmp), {})
+            seams, runner, _out, _err = make_seams(
+                Path(tmp), {(OSASCRIPT, "-e"): [(0, "", "")]}
+            )
             argv = [
                 "--mode",
                 "tick",
@@ -69,14 +77,14 @@ class SamplesTest(unittest.TestCase):
                 "--ping-output-file",
                 str(_SAMPLES / "ping_output_error.jsonl"),
             ]
-            self.assertEqual(main(argv, seams=seams), EXIT_FAILED)
+            self.assertEqual(main(argv, seams=seams), EXIT_OK)
             log = (state_dir / "usage_window_primer.log").read_text(encoding="utf-8")
         (line,) = log.splitlines()
         # The leading timestamp is the moment the tick ran, so it is not compared.
         _moment, rest = line.split(" ", 1)
         expected = (_SAMPLES / "expected_log_error.txt").read_text(encoding="utf-8")
         self.assertEqual(rest, expected.strip())
-        self.assertEqual(runner.commands(), [])
+        self.assertEqual([cmd[0] for cmd in runner.commands()], [OSASCRIPT])
 
 
 if __name__ == "__main__":

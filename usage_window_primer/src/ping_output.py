@@ -21,13 +21,24 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Final
 
 OUTCOME_OK = "ok"
 OUTCOME_LIMITED = "limited"
 OUTCOME_FAILED = "failed"
+OUTCOME_SIGNED_OUT: Final = "signed_out"
 # The detail of a stream that held no result event. Public so a caller can tell a
 # result's own reason, which is worth logging beside stderr, from this absence.
 NO_RESULT_DETAIL = "no result event in the ping output"
+
+# Observed Claude CLI authentication-failure wordings (case-insensitive). Kept in one
+# place because the CLI's error text is observed rather than a documented contract.
+_AUTH_ERROR_MARKERS: Final[tuple[str, ...]] = (
+    "failed to authenticate: oauth session expired",
+    "oauth session expired",
+    "authentication required",
+    "not logged in",
+)
 
 _REJECTED_STATUS = "rejected"
 _SUCCESS_SUBTYPE = "success"
@@ -113,6 +124,12 @@ def _failed_result_detail(result: dict[str, object]) -> str:
     return f"result subtype {subtype!r}"
 
 
+def is_auth_error(text: str) -> bool:
+    """Whether *text* matches an observed Claude CLI authentication-failure wording."""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _AUTH_ERROR_MARKERS)
+
+
 def _classify(
     status: object, resets_at: datetime | None, result: dict[str, object] | None
 ) -> PingOutcome:
@@ -122,7 +139,10 @@ def _classify(
     if result is None:
         return PingOutcome(OUTCOME_FAILED, None, NO_RESULT_DETAIL)
     if result.get("subtype") != _SUCCESS_SUBTYPE or result.get("is_error") is not False:
-        return PingOutcome(OUTCOME_FAILED, None, _failed_result_detail(result))
+        detail = _failed_result_detail(result)
+        if is_auth_error(detail):
+            return PingOutcome(OUTCOME_SIGNED_OUT, None, detail)
+        return PingOutcome(OUTCOME_FAILED, None, detail)
     return PingOutcome(OUTCOME_OK, resets_at, "ping succeeded")
 
 
@@ -161,3 +181,22 @@ def describe_last_event(text: str) -> str:
     if isinstance(subtype, str):
         label = f"{label}/{subtype}"
     return label[:_EVENT_LABEL_MAX_CHARS] or "?"
+
+
+# fuzz-target
+def parse_auth_status_logged_in(stdout: str) -> bool | None:
+    """Read ``loggedIn`` from ``claude auth status`` JSON output; None when unreadable.
+
+    Never raises: *stdout* comes from an external CLI whose JSON shape is observed
+    rather than a documented contract.
+    """
+    try:
+        value = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    logged_in = value.get("loggedIn")
+    if isinstance(logged_in, bool):
+        return logged_in
+    return None

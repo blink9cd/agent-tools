@@ -65,7 +65,16 @@ class RequiredOptionHelpTest(unittest.TestCase):
         # --start, --last-run, and --ping-output-file default to None, which nobody can
         # type; "(default: None)" would only say the option was not given.
         text = build_parser(_STATE_DIR).format_help()
-        for option in ("--start", "--last-run", "--ping-output-file"):
+        for option in (
+            "--start",
+            "--last-run",
+            "--model",
+            "--enable",
+            "--target",
+            "--state",
+            "--weekly-floor",
+            "--ping-output-file",
+        ):
             with self.subTest(option=option):
                 self.assertNotIn("(default:", _option_help_line(text, option))
         self.assertIn("(default: 5)", _option_help_line(text, "--poll-minutes"))
@@ -80,7 +89,7 @@ class RequiredOptionHelpTest(unittest.TestCase):
         ):
             text = build_parser(_STATE_DIR).format_help()
         self.assertNotIn("(default:", _option_help_line(text, "--mode"))
-        self.assertIn("(default: haiku)", _option_help_line(text, "--model"))
+        self.assertIn("(default: 5)", _option_help_line(text, "--poll-minutes"))
 
 
 if __name__ == "__main__":

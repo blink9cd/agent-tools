@@ -1,9 +1,9 @@
-"""The install-time checks of what later ticks use: prompt, model, claude, a last run.
+"""The install-time checks of what later ticks use: prompt, model, CLIs, a last run, floor.
 
 The scheduler runs every tick later, from another working directory and with no one
 watching, so a problem either would cause is cheapest to report at install. Each check
 raises ValueError with the reason, the error family install already reports as a usage
-error. For the CLI, three problems are caught besides one missing from PATH: a file that
+error. For a CLI, three problems are caught besides one missing from PATH: a file that
 cannot be read at all, a Microsoft Store app execution alias, and on Windows a batch
 shim. The alias is a 0-byte placeholder under a ``WindowsApps`` folder that only an
 interactive shell can resolve, so every scheduled ping through it would fail; a shim runs
@@ -12,9 +12,11 @@ through cmd.exe, where the ping's argument quoting does not hold.
 
 from __future__ import annotations
 
+import math
 import os
+import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
@@ -59,7 +61,13 @@ def validate_prompt(prompt: str) -> None:
 
 
 def validate_model(model: str) -> None:
-    """Raise ValueError when *model* is a name config.json cannot record."""
+    """Raise ValueError when *model* is empty, option-like, or unsafe for config.json."""
+    if not model.strip():
+        raise ValueError("--model must not be empty or only whitespace")
+    if model.startswith("-"):
+        raise ValueError(
+            "--model must not start with '-': the CLI would read it as an option"
+        )
     _refuse_unsafe_text("--model", model)
 
 
@@ -76,7 +84,21 @@ def validate_last_run(last_run: datetime | None, now: datetime) -> None:
         )
 
 
-def store_alias_problem(path: str, size: int) -> str | None:
+def validate_weekly_floor(value: float) -> float:
+    """Validate a weekly-guard floor fraction in ``[0.0, 1.0)``; reject NaN/inf/bool."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"--weekly-floor must be a number, got {value!r}")
+    numeric = float(value)
+    if not math.isfinite(numeric) or not (0.0 <= numeric < 1.0):
+        raise ValueError(
+            f"--weekly-floor must be a finite number in [0.0, 1.0), got {value!r}"
+        )
+    return numeric
+
+
+def store_alias_problem(
+    path: str, size: int, *, executable: str = CLAUDE_EXECUTABLE
+) -> str | None:
     """Why *path* is an unlaunchable 0-byte Store alias, or None.
 
     *size* is the file's size in bytes. `PureWindowsPath` splits on both separators, so
@@ -90,12 +112,14 @@ def store_alias_problem(path: str, size: int) -> str | None:
         return None
     return (
         f"{path} is a 0-byte Microsoft Store app alias, which a scheduled task cannot "
-        f"launch; put the folder holding the real {CLAUDE_EXECUTABLE} executable first "
+        f"launch; put the folder holding the real {executable} executable first "
         "on PATH and run install again"
     )
 
 
-def batch_shim_problem(path: str, platform: str) -> str | None:
+def batch_shim_problem(
+    path: str, platform: str, *, executable: str = CLAUDE_EXECUTABLE
+) -> str | None:
     """Why *path* is a batch shim no ping can be run through safely on win32, or None.
 
     Windows starts a ``.cmd`` or ``.bat`` file through cmd.exe, which parses the command
@@ -107,20 +131,26 @@ def batch_shim_problem(path: str, platform: str) -> str | None:
         return None
     return (
         f"{path} is a batch shim, which runs through cmd.exe and leaves the ping's "
-        f"arguments unprotected; put the folder holding {CLAUDE_EXECUTABLE}.exe first "
+        f"arguments unprotected; put the folder holding {executable}.exe first "
         "on PATH and run install again"
     )
 
 
-def locate_claude(
-    which: Callable[[str], str | None], *, platform: str = sys.platform
-) -> str:
-    """The absolute path of the claude CLI *which* finds; ValueError saying why not."""
-    found = which(CLAUDE_EXECUTABLE)
+def locate_cli(
+    name: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    which: Callable[[str], str | None] | None = None,
+    platform: str = sys.platform,
+) -> Path:
+    """The absolute path of CLI *name*; ValueError saying why there is none."""
+    if which is not None:
+        found = which(name)
+    else:
+        search_path = env.get("PATH", "") if env is not None else None
+        found = shutil.which(name, path=search_path)
     if found is None:
-        raise ValueError(
-            f"{CLAUDE_EXECUTABLE} is not on PATH; run install from a shell where it is"
-        )
+        raise ValueError(f"{name} is not on PATH; run install from a shell where it is")
     # Absolute, because a relative PATH entry makes `which` answer relative and the
     # scheduler runs the tick from another working directory. Not resolve(): the launcher
     # is typically a symlink into a versioned directory that auto-update replaces, so a
@@ -130,8 +160,20 @@ def locate_claude(
         size = Path(path).stat().st_size
     except OSError as exc:
         # The OSError text already ends with the path, so it is not repeated here.
-        raise ValueError(f"the {CLAUDE_EXECUTABLE} CLI cannot be read: {exc}") from exc
-    problem = store_alias_problem(path, size) or batch_shim_problem(path, platform)
+        raise ValueError(f"the {name} CLI cannot be read: {exc}") from exc
+    problem = store_alias_problem(path, size, executable=name) or batch_shim_problem(
+        path, platform, executable=name
+    )
     if problem is not None:
         raise ValueError(problem)
-    return path
+    return Path(path)
+
+
+def locate_claude(
+    which: Callable[[str], str | None] | None = None,
+    *,
+    platform: str = sys.platform,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """The absolute path of the claude CLI; ValueError saying why not."""
+    return str(locate_cli(CLAUDE_EXECUTABLE, env=env, which=which, platform=platform))

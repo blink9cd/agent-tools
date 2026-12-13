@@ -15,14 +15,13 @@ from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _cli_fakes import FIXED_NOW, make_seams  # noqa: E402 - import follows the sys.path bootstrap above
+from _cli_fakes import FIXED_NOW, make_config, make_seams  # noqa: E402 - import follows the sys.path bootstrap above
 from _fakes import RunResult  # noqa: E402 - same bootstrap
 from usage_window_primer import EXIT_FAILED, EXIT_OK, EXIT_USAGE, main  # noqa: E402 - same bootstrap
 from launch_agent import ID_COMMAND, LAUNCHCTL, LAUNCHD_LABEL  # noqa: E402 - same bootstrap
 from state_store import (  # noqa: E402 - same bootstrap
     CONFIG_FILENAME,
     STATE_FILENAME,
-    PrimerConfig,
     load_config,
     load_state,
     to_utc_iso,
@@ -91,9 +90,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(
             load_config(self.state_dir),
-            PrimerConfig(
-                None, "haiku", "Reply with the single word: ok", 5, str(self.claude)
-            ),
+            make_config(claude_path=str(self.claude)),
         )
         job = plistlib.loads(self.plist.read_bytes())
         self.assertEqual(
@@ -158,7 +155,7 @@ class InstallTest(unittest.TestCase):
             (config.start, config.poll_minutes),
             (datetime(2026, 1, 2, 6, 0, tzinfo=UTC), 15),
         )
-        state = load_state(self.state_dir)
+        state = load_state(self.state_dir).targets["claude"]
         last_run = datetime(2026, 1, 1, 9, 30, tzinfo=UTC)
         self.assertEqual(
             (state.window_ends_at, state.window_end_source, state.last_ping_at),
@@ -190,8 +187,10 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(code, EXIT_OK)
         config = load_config(self.state_dir)
         assert config is not None
-        self.assertTrue(os.path.isabs(config.claude_path))
-        self.assertEqual(config.claude_path, str(relative))
+        claude_path = config.targets["claude"].binary_path
+        assert claude_path is not None
+        self.assertTrue(os.path.isabs(claude_path))
+        self.assertEqual(claude_path, str(relative))
 
     def test_install_rejects_bad_settings_before_touching_anything(self) -> None:
         cases: dict[str, tuple[str, ...]] = {

@@ -1,14 +1,17 @@
 """The usage_window_primer tool's files under its state directory: config, state, and the log.
 
-`config.json` is written only by ``--mode install``; `state.json` by ``--mode tick`` and
-by an install given ``--last-run``. Both are replaced atomically (written to a temporary
-file in the same directory, then renamed over the original), because ``--mode status``
+`config.json` is written by ``--mode install`` and ``--mode set-target``; `state.json` by
+``--mode tick`` and by an install given ``--last-run``. Both are replaced atomically (written
+to a temporary file in the same directory, then renamed over the original), because ``--mode status``
 may read either while a tick is writing it. A file that exists but does not hold what
 this tool wrote raises `StoreError` when read. ``--mode tick`` and ``--mode status``
 never overwrite a corrupt file of either kind. ``--mode install`` is deliberately
-asymmetric: it reads
-`state.json` and refuses a corrupt one, preserving the window evidence, but replaces
-`config.json` without reading it.
+asymmetric: it reads `state.json` and refuses a corrupt one, preserving the window
+evidence, but replaces `config.json` without reading it.
+
+Schema v2 stores per-target configuration and state under ``targets`` keyed by
+`TARGET_IDS`. Reading a v1 file migrates its single-target fields into
+``targets["claude"]`` in memory; saving always emits ``format: 2``.
 """
 
 from __future__ import annotations
@@ -16,109 +19,133 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import reprlib
 import tempfile
-import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from store_fields import (
+    QUOTED_VALUE_MAX_CHARS as QUOTED_VALUE_MAX_CHARS,
+)
+from store_fields import (
+    StoreError as StoreError,
+)
+from store_fields import (
+    from_utc_iso as _from_utc_iso,
+)
+from store_fields import (
+    has_unsafe_character as has_unsafe_character,
+)
+from store_fields import (
+    optional_fraction as _optional_fraction,
+)
+from store_fields import (
+    optional_safe_str as _optional_safe_str,
+)
+from store_fields import (
+    optional_str as _optional_str,
+)
+from store_fields import (
+    optional_weekly_floor as _optional_weekly_floor,
+)
+from store_fields import (
+    quote_bounded as quote_bounded,
+)
+from store_fields import (
+    require_bool as _require_bool,
+)
+from store_fields import (
+    require_non_negative_int as _require_non_negative_int,
+)
+from store_fields import (
+    require_poll_minutes as _require_poll_minutes,
+)
+from store_fields import (
+    require_safe_str as _require_safe_str,
+)
+
 CONFIG_FILENAME = "config.json"
 STATE_FILENAME = "state.json"
 LOG_FILENAME = "usage_window_primer.log"
-# Caps the log so a long offline stretch, one failed ping per tick, cannot grow it
-# without bound; at the default 5-minute tick this is about three and a half days.
+SCHEMA_VERSION = 2
+TARGET_IDS: tuple[str, ...] = ("claude", "agy_gemini", "agy_3p")
+TARGET_DISPLAY_NAMES: dict[str, str] = {
+    "claude": "Claude CLI",
+    "agy_gemini": "Gemini 5h",
+    "agy_3p": "3P 5h",
+}
+DEFAULT_MODELS: dict[str, str] = {
+    "claude": "haiku",
+    "agy_gemini": "gemini-4-hydrogen-low",
+    "agy_3p": "claude-sonnet-5-5-low",
+}
+DEFAULT_PROMPT = "Reply with the single word: ok"
+_TARGET_ID_SET = frozenset(TARGET_IDS)
+# Caps the log (~3.5 days at 5-minute ticks).
 LOG_MAX_LINES = 1000
-# The longest quote of a malformed value an error carries. A tick reports a corrupt file
-# on every run, so a huge field must not become a huge line in the error log each time.
-QUOTED_VALUE_MAX_CHARS = 80
-_QUOTE = reprlib.Repr(
-    maxlevel=2,
-    maxstring=QUOTED_VALUE_MAX_CHARS,
-    maxother=QUOTED_VALUE_MAX_CHARS,
-    maxlong=QUOTED_VALUE_MAX_CHARS,
-)
-# Unicode's control characters (C0, DEL and C1) and its surrogates. A control character
-# cannot travel as a process argument (NUL) or into a plist; a lone surrogate, which is
-# how an undecodable byte arrives, cannot be encoded at all.
-_UNSAFE_CATEGORIES = frozenset({"Cc", "Cs"})
 
 
-class StoreError(Exception):
-    """A config or state file exists but does not hold what this tool wrote."""
+@dataclass(frozen=True)
+class TargetConfig:
+    """Per-target settings recorded by ``--mode install``."""
 
-
-def has_unsafe_character(text: str) -> bool:
-    """Whether *text* holds a control character or a lone surrogate."""
-    return any(
-        unicodedata.category(character) in _UNSAFE_CATEGORIES for character in text
-    )
-
-
-def quote_bounded(value: object) -> str:
-    """*value*'s repr for an error line, cut to about `QUOTED_VALUE_MAX_CHARS`."""
-    return _QUOTE.repr(value)
+    enabled: bool
+    binary_path: str | None
+    model: str
+    prompt: str
+    weekly_floor: float = 0.0
 
 
 @dataclass(frozen=True)
 class PrimerConfig:
-    """What ``--mode install`` recorded."""
+    """What ``--mode install`` recorded across all targets."""
 
-    start: datetime | None
-    model: str
-    prompt: str
     poll_minutes: int
-    claude_path: str
+    start: datetime | None
+    targets: dict[str, TargetConfig]
+    format: int = SCHEMA_VERSION
 
 
 @dataclass(frozen=True)
-class PrimerState:
-    """What the ticks have established about the current window.
+class TargetState:
+    """What the ticks have established about one target's current window.
 
     ``last_ping_at`` is the last ping that did not fail, or the one ``--last-run``
-    reported; ``last_attempt_at`` is the last ping this tool sent, whatever its outcome.
-    The attempt comes last and defaults to None so every positional construction, and a
-    state.json written before it existed, still works.
+    reported; ``last_attempt_at`` is the last ping, auth probe, or quota check this
+    tool ran, whatever its outcome; ``signed_out_since`` is when the current signed-out
+    pause began. Quota fields default to None when not observed.
     """
 
     window_ends_at: datetime | None
     window_end_source: str | None
     last_ping_at: datetime | None
+    last_attempt_at: datetime | None
     last_outcome: str | None
     consecutive_failures: int
-    last_attempt_at: datetime | None = None
+    signed_out_since: datetime | None
+    five_hour_remaining: float | None = None
+    weekly_remaining: float | None = None
+    weekly_resets_at: datetime | None = None
 
 
-EMPTY_STATE = PrimerState(None, None, None, None, 0)
+@dataclass(frozen=True)
+class PrimerState:
+    """What the ticks have established across all targets."""
+
+    targets: dict[str, TargetState]
+    format: int = SCHEMA_VERSION
+
+
+EMPTY_TARGET_STATE = TargetState(None, None, None, None, None, 0, None)
+EMPTY_STATE = PrimerState(
+    targets={target_id: EMPTY_TARGET_STATE for target_id in TARGET_IDS}
+)
 
 
 def to_utc_iso(moment: datetime | None) -> str | None:
     """*moment* as a UTC ISO 8601 string, or None."""
-    if moment is None:
-        return None
-    return moment.astimezone(UTC).isoformat()
-
-
-def _from_utc_iso(value: object, source: Path) -> datetime | None:
-    """A stored timestamp as an aware datetime; `StoreError` naming *source* otherwise."""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise StoreError(
-            f"{source}: expected a timestamp string, found {quote_bounded(value)}"
-        )
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError as exc:
-        # Not the ValueError's own text: it quotes the whole value.
-        raise StoreError(
-            f"{source}: not an ISO 8601 timestamp: {quote_bounded(value)}"
-        ) from exc
-    if parsed.tzinfo is None:
-        raise StoreError(
-            f"{source}: timestamp {quote_bounded(value)} carries no UTC offset"
-        )
-    return parsed
+    return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -175,57 +202,146 @@ def _read_json_object(path: Path) -> dict[str, object] | None:
     return value
 
 
-def _require_str(payload: dict[str, object], key: str, source: Path) -> str:
-    """``payload[key]`` as a string; `StoreError` when it is anything else."""
-    value = payload.get(key)
-    if not isinstance(value, str):
+def _require_targets_map(
+    payload: Mapping[str, object], source: Path | str
+) -> dict[str, Mapping[str, object]]:
+    """Validate the v2 ``targets`` object and its per-target entries."""
+    raw_targets = payload.get("targets")
+    if not isinstance(raw_targets, dict):
         raise StoreError(
-            f"{source}: {key!r} must be a string, found {quote_bounded(value)}"
+            f"{source}: 'targets' must be an object, found {quote_bounded(raw_targets)}"
         )
-    return value
+    validated: dict[str, Mapping[str, object]] = {}
+    for target_id, entry in raw_targets.items():
+        if not isinstance(target_id, str) or target_id not in _TARGET_ID_SET:
+            raise StoreError(f"{source}: unknown target {quote_bounded(target_id)}")
+        if not isinstance(entry, dict):
+            raise StoreError(
+                f"{source}: target {target_id!r} must be an object, "
+                f"found {quote_bounded(entry)}"
+            )
+        validated[target_id] = entry
+    return validated
 
 
-def _require_safe_str(payload: dict[str, object], key: str, source: Path) -> str:
-    """``payload[key]`` as a string the ping can pass as an argument; `StoreError` otherwise.
+def _is_format(fmt: object, expected: int) -> bool:
+    """Whether *fmt* is the exact integer *expected* (never a bool)."""
+    return not isinstance(fmt, bool) and fmt == expected
 
-    A NUL cannot travel in argv at all, and the other control characters and lone
-    surrogates would fail in the subprocess layer or the log: either way an uncaught
-    error on every tick, where this reports the file once per tick as corrupt.
-    """
-    value = _require_str(payload, key, source)
-    if has_unsafe_character(value):
-        raise StoreError(
-            f"{source}: {key!r} holds a control character or a lone surrogate: "
-            f"{quote_bounded(value)}"
+
+def _disabled_target_config(target_id: str, prompt: str) -> TargetConfig:
+    """Default disabled `TargetConfig` for a target absent from a config file."""
+    return TargetConfig(False, None, DEFAULT_MODELS[target_id], prompt, 0.0)
+
+
+def parse_config(
+    payload: Mapping[str, object], source: Path | str = CONFIG_FILENAME
+) -> PrimerConfig:
+    """Parse a v1 or v2 config payload into a v2 `PrimerConfig`."""
+    fmt = payload.get("format")
+    if fmt is None or _is_format(fmt, 1):
+        start = _from_utc_iso(payload.get("start"), source)
+        model = _require_safe_str(payload, "model", source)
+        prompt = _require_safe_str(payload, "prompt", source)
+        poll_minutes = _require_poll_minutes(payload, "poll_minutes", source)
+        claude_path = _require_safe_str(payload, "claude_path", source)
+        targets = {
+            tid: (
+                TargetConfig(True, claude_path, model, prompt, 0.0)
+                if tid == "claude"
+                else _disabled_target_config(tid, prompt)
+            )
+            for tid in TARGET_IDS
+        }
+        return PrimerConfig(poll_minutes, start, targets, SCHEMA_VERSION)
+    if not _is_format(fmt, SCHEMA_VERSION):
+        raise StoreError(f"{source}: unsupported config format {quote_bounded(fmt)}")
+    start = _from_utc_iso(payload.get("start"), source)
+    poll_minutes = _require_poll_minutes(payload, "poll_minutes", source)
+    raw_targets = _require_targets_map(payload, source)
+    targets = {
+        tid: (
+            _disabled_target_config(tid, DEFAULT_PROMPT)
+            if tid not in raw_targets
+            else TargetConfig(
+                enabled=_require_bool(raw_targets[tid], "enabled", source),
+                binary_path=_optional_safe_str(raw_targets[tid], "binary_path", source),
+                model=_require_safe_str(raw_targets[tid], "model", source),
+                prompt=_require_safe_str(raw_targets[tid], "prompt", source),
+                weekly_floor=_optional_weekly_floor(
+                    raw_targets[tid], "weekly_floor", source
+                ),
+            )
         )
-    return value
+        for tid in TARGET_IDS
+    }
+    return PrimerConfig(poll_minutes, start, targets, SCHEMA_VERSION)
 
 
-def _optional_str(payload: dict[str, object], key: str, source: Path) -> str | None:
-    """``payload[key]`` as a string or None; `StoreError` when it is anything else."""
-    if payload.get(key) is None:
-        return None
-    return _require_str(payload, key, source)
+def _parse_target_state(
+    payload: Mapping[str, object], source: Path | str
+) -> TargetState:
+    """Parse one target's state object into `TargetState`."""
+    return TargetState(
+        window_ends_at=_from_utc_iso(payload.get("window_ends_at"), source),
+        window_end_source=_optional_str(payload, "window_end_source", source),
+        last_ping_at=_from_utc_iso(payload.get("last_ping_at"), source),
+        # Optional on read: a state.json written before these keys existed lacks them.
+        last_attempt_at=_from_utc_iso(payload.get("last_attempt_at"), source),
+        last_outcome=_optional_str(payload, "last_outcome", source),
+        consecutive_failures=_require_non_negative_int(
+            payload, "consecutive_failures", source
+        ),
+        signed_out_since=_from_utc_iso(payload.get("signed_out_since"), source),
+        five_hour_remaining=_optional_fraction(payload, "five_hour_remaining", source),
+        weekly_remaining=_optional_fraction(payload, "weekly_remaining", source),
+        weekly_resets_at=_from_utc_iso(payload.get("weekly_resets_at"), source),
+    )
 
 
-def _require_int(payload: dict[str, object], key: str, source: Path) -> int:
-    """``payload[key]`` as an integer (never a bool); `StoreError` otherwise."""
-    value = payload.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise StoreError(
-            f"{source}: {key!r} must be an integer, found {quote_bounded(value)}"
+def parse_state(
+    payload: Mapping[str, object], source: Path | str = STATE_FILENAME
+) -> PrimerState:
+    """Parse a v1 or v2 state payload into a v2 `PrimerState`."""
+    fmt = payload.get("format")
+    if fmt is None or _is_format(fmt, 1):
+        claude_state = _parse_target_state(payload, source)
+        targets = {
+            tid: (claude_state if tid == "claude" else EMPTY_TARGET_STATE)
+            for tid in TARGET_IDS
+        }
+        return PrimerState(targets=targets, format=SCHEMA_VERSION)
+    if not _is_format(fmt, SCHEMA_VERSION):
+        raise StoreError(f"{source}: unsupported state format {quote_bounded(fmt)}")
+    raw_targets = _require_targets_map(payload, source)
+    targets = {
+        tid: (
+            _parse_target_state(raw_targets[tid], source)
+            if tid in raw_targets
+            else EMPTY_TARGET_STATE
         )
-    return value
+        for tid in TARGET_IDS
+    }
+    return PrimerState(targets=targets, format=SCHEMA_VERSION)
 
 
 def save_config(state_dir: Path, config: PrimerConfig) -> None:
-    """Atomically record *config* in the state directory."""
+    """Atomically record *config* in the state directory as schema v2."""
+    targets = {
+        tid: {
+            "enabled": t.enabled,
+            "binary_path": t.binary_path,
+            "model": t.model,
+            "prompt": t.prompt,
+            "weekly_floor": t.weekly_floor,
+        }
+        for tid, t in config.targets.items()
+    }
     payload: dict[str, object] = {
-        "start": to_utc_iso(config.start),
-        "model": config.model,
-        "prompt": config.prompt,
+        "format": SCHEMA_VERSION,
         "poll_minutes": config.poll_minutes,
-        "claude_path": config.claude_path,
+        "start": to_utc_iso(config.start),
+        "targets": targets,
     }
     _write_json(state_dir / CONFIG_FILENAME, payload)
 
@@ -234,28 +350,29 @@ def load_config(state_dir: Path) -> PrimerConfig | None:
     """The recorded config; None when no install has run; `StoreError` when corrupt."""
     path = state_dir / CONFIG_FILENAME
     payload = _read_json_object(path)
-    if payload is None:
-        return None
-    return PrimerConfig(
-        start=_from_utc_iso(payload.get("start"), path),
-        model=_require_safe_str(payload, "model", path),
-        prompt=_require_safe_str(payload, "prompt", path),
-        poll_minutes=_require_int(payload, "poll_minutes", path),
-        claude_path=_require_safe_str(payload, "claude_path", path),
-    )
+    return None if payload is None else parse_config(payload, path)
 
 
 def save_state(state_dir: Path, state: PrimerState) -> None:
-    """Atomically record *state* in the state directory."""
-    payload: dict[str, object] = {
-        "window_ends_at": to_utc_iso(state.window_ends_at),
-        "window_end_source": state.window_end_source,
-        "last_ping_at": to_utc_iso(state.last_ping_at),
-        "last_outcome": state.last_outcome,
-        "consecutive_failures": state.consecutive_failures,
-        "last_attempt_at": to_utc_iso(state.last_attempt_at),
+    """Atomically record *state* in the state directory as schema v2."""
+    targets = {
+        tid: {
+            "window_ends_at": to_utc_iso(t.window_ends_at),
+            "window_end_source": t.window_end_source,
+            "last_ping_at": to_utc_iso(t.last_ping_at),
+            "last_attempt_at": to_utc_iso(t.last_attempt_at),
+            "last_outcome": t.last_outcome,
+            "consecutive_failures": t.consecutive_failures,
+            "signed_out_since": to_utc_iso(t.signed_out_since),
+            "five_hour_remaining": t.five_hour_remaining,
+            "weekly_remaining": t.weekly_remaining,
+            "weekly_resets_at": to_utc_iso(t.weekly_resets_at),
+        }
+        for tid, t in state.targets.items()
     }
-    _write_json(state_dir / STATE_FILENAME, payload)
+    _write_json(
+        state_dir / STATE_FILENAME, {"format": SCHEMA_VERSION, "targets": targets}
+    )
 
 
 def load_state(state_dir: Path) -> PrimerState:
@@ -263,16 +380,8 @@ def load_state(state_dir: Path) -> PrimerState:
     path = state_dir / STATE_FILENAME
     payload = _read_json_object(path)
     if payload is None:
-        return EMPTY_STATE
-    return PrimerState(
-        window_ends_at=_from_utc_iso(payload.get("window_ends_at"), path),
-        window_end_source=_optional_str(payload, "window_end_source", path),
-        last_ping_at=_from_utc_iso(payload.get("last_ping_at"), path),
-        last_outcome=_optional_str(payload, "last_outcome", path),
-        consecutive_failures=_require_int(payload, "consecutive_failures", path),
-        # Optional on read: a state.json written before this key existed lacks it.
-        last_attempt_at=_from_utc_iso(payload.get("last_attempt_at"), path),
-    )
+        return PrimerState(targets={tid: EMPTY_TARGET_STATE for tid in TARGET_IDS})
+    return parse_state(payload, path)
 
 
 def append_log(state_dir: Path, line: str, max_lines: int = LOG_MAX_LINES) -> None:

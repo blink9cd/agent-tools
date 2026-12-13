@@ -60,6 +60,57 @@ def stream(*lines: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def agy_usage_json(
+    *,
+    gemini_5h_rem: float | None = 1.0,
+    gemini_5h_reset: str | None = "1970-01-01T00:00:00Z",
+    gemini_weekly_rem: float | None = 0.85,
+    gemini_weekly_reset: str | None = "2026-01-08T00:00:00Z",
+    third_party_5h_rem: float | None = 1.0,
+    third_party_5h_reset: str | None = "1970-01-01T00:00:00Z",
+    third_party_weekly_rem: float | None = 0.90,
+    third_party_weekly_reset: str | None = "2026-01-08T00:00:00Z",
+) -> str:
+    """An ``agy usage --json`` payload with configurable Gemini and 3P buckets."""
+    payload = {
+        "command": {
+            "data": {
+                "groups": [
+                    {
+                        "buckets": [
+                            {
+                                "id": "gemini-5h",
+                                "remaining_fraction": gemini_5h_rem,
+                                "reset_time": gemini_5h_reset,
+                            },
+                            {
+                                "id": "gemini-weekly",
+                                "remaining_fraction": gemini_weekly_rem,
+                                "reset_time": gemini_weekly_reset,
+                            },
+                        ]
+                    },
+                    {
+                        "buckets": [
+                            {
+                                "id": "3p-5h",
+                                "remaining_fraction": third_party_5h_rem,
+                                "reset_time": third_party_5h_reset,
+                            },
+                            {
+                                "id": "3p-weekly",
+                                "remaining_fraction": third_party_weekly_rem,
+                                "reset_time": third_party_weekly_reset,
+                            },
+                        ]
+                    },
+                ]
+            }
+        }
+    }
+    return json.dumps(payload) + "\n"
+
+
 @dataclass(frozen=True)
 class Call:
     """One command a fake runner received."""

@@ -125,6 +125,16 @@ class StateDirProblemTest(unittest.TestCase):
         self.assertIn("not a directory", problem)
 
     @unittest.skipUnless(_POSIX_HOST, _NEEDS_POSIX)
+    def test_a_symlink_in_its_place_is_refused(self) -> None:
+        target = self.root / "real_state"
+        target.mkdir(mode=PRIVATE_DIR_MODE)
+        self.state_dir.rmdir()
+        self.state_dir.symlink_to(target)
+        problem = self._problem()
+        assert problem is not None
+        self.assertIn("symlink", problem)
+
+    @unittest.skipUnless(_POSIX_HOST, _NEEDS_POSIX)
     def test_a_path_that_cannot_be_read_is_refused(self) -> None:
         # Its parent is a file, so the stat fails with an error other than not-found.
         blocker = self.root / "blocker"
@@ -285,6 +295,24 @@ class CliGuardTest(unittest.TestCase):
                     self.assertIn("control character", err.getvalue())
                     self.assertEqual(runner.calls, [])
                     self.assertFalse((self.state_dir / CONFIG_FILENAME).exists())
+
+    @unittest.skipUnless(_POSIX_HOST, _NEEDS_POSIX)
+    def test_symlink_state_dir_is_refused_by_install_status_and_render_status(
+        self,
+    ) -> None:
+        real_dir = self.home / "real_state"
+        install_config(real_dir)
+        # Plant corrupt state.json in real_dir to prove install refuses BEFORE load_state.
+        (real_dir / STATE_FILENAME).write_bytes(b"{corrupt")
+        link_dir = self.home / "link_state"
+        link_dir.symlink_to(real_dir)
+        for mode in ("install", "status", "render-status"):
+            with self.subTest(mode=mode):
+                seams, runner, _out, err = make_seams(self.home, {}, claude=self.claude)
+                code = main(["--mode", mode, "--state-dir", str(link_dir)], seams=seams)
+                self.assertEqual(code, EXIT_USAGE, err.getvalue())
+                self.assertIn("symlink", err.getvalue())
+                self.assertEqual(runner.calls, [])
 
 
 if __name__ == "__main__":

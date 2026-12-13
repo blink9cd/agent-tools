@@ -1,8 +1,41 @@
 {
-  "consecutive_failures": 0,
-  "last_attempt_at": "<the moment the tick ran>",
-  "last_ping_at": "<the moment the tick ran>",
-  "last_outcome": "ok",
-  "window_end_source": "estimated",
-  "window_ends_at": "<five hours after the moment the tick ran>"
+  "format": 2,
+  "targets": {
+    "agy_3p": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": null,
+      "last_attempt_at": null,
+      "last_outcome": null,
+      "last_ping_at": null,
+      "signed_out_since": null,
+      "weekly_remaining": null,
+      "weekly_resets_at": null,
+      "window_end_source": null,
+      "window_ends_at": null
+    },
+    "agy_gemini": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": null,
+      "last_attempt_at": null,
+      "last_outcome": null,
+      "last_ping_at": null,
+      "signed_out_since": null,
+      "weekly_remaining": null,
+      "weekly_resets_at": null,
+      "window_end_source": null,
+      "window_ends_at": null
+    },
+    "claude": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": null,
+      "last_attempt_at": "<the moment the tick ran>",
+      "last_outcome": "ok",
+      "last_ping_at": "<the moment the tick ran>",
+      "signed_out_since": null,
+      "weekly_remaining": null,
+      "weekly_resets_at": null,
+      "window_end_source": "estimated",
+      "window_ends_at": "<five hours after the moment the tick ran>"
+    }
+  }
 }

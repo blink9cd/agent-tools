@@ -21,7 +21,12 @@ from _fakes import (  # noqa: E402 - import follows the sys.path bootstrap above
     rate_limit_line,
     stream,
 )
-from ping_output import OUTCOME_FAILED, OUTCOME_LIMITED, OUTCOME_OK  # noqa: E402 - same bootstrap
+from ping_output import (  # noqa: E402 - same bootstrap
+    OUTCOME_FAILED,
+    OUTCOME_LIMITED,
+    OUTCOME_OK,
+    OUTCOME_SIGNED_OUT,
+)
 from ping_runner import (  # noqa: E402 - same bootstrap
     DISABLE_CLAUDE_MDS_ENV,
     PING_ENV_DROPPED,
@@ -30,10 +35,10 @@ from ping_runner import (  # noqa: E402 - same bootstrap
     build_ping_env,
     run_ping,
 )
-from state_store import PrimerConfig  # noqa: E402 - same bootstrap
 
 _CLAUDE = "/opt/fake/bin/claude"
-_CONFIG = PrimerConfig(None, "haiku", "Reply with the single word: ok", 5, _CLAUDE)
+_MODEL = "haiku"
+_PROMPT = "Reply with the single word: ok"
 _STATE_DIR = Path("/opt/fake/state")
 _OK_STREAM = stream(rate_limit_line("allowed", RESET_EPOCH), SUCCESS_RESULT)
 
@@ -100,24 +105,39 @@ class RunPingTest(unittest.TestCase):
 
     def test_run_ping_runs_from_the_state_dir_with_the_timeout(self) -> None:
         runner = _runner((0, _OK_STREAM, ""))
-        run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={"PATH": "/usr/bin"})
-        (call,) = runner.calls
-        self.assertEqual(
-            call.argv, build_ping_command(_CLAUDE, "haiku", _CONFIG.prompt)
+        run_ping(
+            _CLAUDE,
+            _MODEL,
+            _PROMPT,
+            _STATE_DIR,
+            runner=runner,
+            base_env={"PATH": "/usr/bin"},
         )
+        (call,) = runner.calls
+        self.assertEqual(call.argv, build_ping_command(_CLAUDE, _MODEL, _PROMPT))
         self.assertEqual((call.timeout, call.cwd), (PING_TIMEOUT_SECONDS, _STATE_DIR))
         self.assertEqual(call.env, {"PATH": "/usr/bin", DISABLE_CLAUDE_MDS_ENV: "1"})
 
     def test_a_clean_exit_with_a_success_stream_is_ok(self) -> None:
         outcome = run_ping(
-            _CONFIG, _STATE_DIR, runner=_runner((0, _OK_STREAM, "")), base_env={}
+            _CLAUDE,
+            _MODEL,
+            _PROMPT,
+            _STATE_DIR,
+            runner=_runner((0, _OK_STREAM, "")),
+            base_env={},
         )
         self.assertEqual((outcome.kind, outcome.resets_at), (OUTCOME_OK, RESET_AT))
 
     def test_a_limited_stream_is_trusted_from_a_failing_exit(self) -> None:
         text = stream(rate_limit_line("rejected", RESET_EPOCH), ERROR_RESULT)
         outcome = run_ping(
-            _CONFIG, _STATE_DIR, runner=_runner((1, text, "limit")), base_env={}
+            _CLAUDE,
+            _MODEL,
+            _PROMPT,
+            _STATE_DIR,
+            runner=_runner((1, text, "limit")),
+            base_env={},
         )
         self.assertEqual((outcome.kind, outcome.resets_at), (OUTCOME_LIMITED, RESET_AT))
 
@@ -125,7 +145,9 @@ class RunPingTest(unittest.TestCase):
         # Only a FAILED result's reason leads stderr: a success result's "ping succeeded"
         # must not open a failure's log line, so stderr stands alone.
         runner = _runner((1, _OK_STREAM, "boom\n"))
-        outcome = run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={})
+        outcome = run_ping(
+            _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=runner, base_env={}
+        )
         self.assertEqual(
             (outcome.kind, outcome.detail), (OUTCOME_FAILED, "exit 1: boom")
         )
@@ -134,7 +156,9 @@ class RunPingTest(unittest.TestCase):
         # The CLI can report its error as a stream-json result on stdout alone; the
         # log line must still say why, not end at "exit 1: ".
         runner = _runner((1, stream(ERROR_RESULT), ""))
-        outcome = run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={})
+        outcome = run_ping(
+            _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=runner, base_env={}
+        )
         self.assertEqual(outcome.kind, OUTCOME_FAILED)
         self.assertEqual(
             outcome.detail, "exit 1: result subtype 'error_during_execution'"
@@ -144,25 +168,36 @@ class RunPingTest(unittest.TestCase):
         # The measured expired-login shape: exit 1, empty stderr, and a result event whose
         # subtype still reads "success". The log line must carry the CLI's own words.
         runner = _runner((1, stream(SYSTEM_INIT, CLI_ERROR_RESULT), ""))
-        outcome = run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={})
-        self.assertEqual(outcome.kind, OUTCOME_FAILED)
+        outcome = run_ping(
+            _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=runner, base_env={}
+        )
+        self.assertEqual(outcome.kind, OUTCOME_SIGNED_OUT)
         self.assertEqual(outcome.detail, "exit 1: CLI error: OAuth session expired")
 
     def test_a_clean_exit_with_no_result_is_failed(self) -> None:
         outcome = run_ping(
-            _CONFIG, _STATE_DIR, runner=_runner((0, "garbage", "")), base_env={}
+            _CLAUDE,
+            _MODEL,
+            _PROMPT,
+            _STATE_DIR,
+            runner=_runner((0, "garbage", "")),
+            base_env={},
         )
         self.assertEqual(outcome.kind, OUTCOME_FAILED)
 
     def test_failure_detail_is_capped(self) -> None:
         runner = _runner((127, "", "x" * 1000))
-        outcome = run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={})
+        outcome = run_ping(
+            _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=runner, base_env={}
+        )
         self.assertEqual(outcome.detail, "exit 127: " + "x" * 200)
 
 
 def _detail(result: tuple[int, str, str]) -> str:
     """The detail of one ping whose runner answers *result*."""
-    return run_ping(_CONFIG, _STATE_DIR, runner=_runner(result), base_env={}).detail
+    return run_ping(
+        _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=_runner(result), base_env={}
+    ).detail
 
 
 class FailingExitDetailTest(unittest.TestCase):
@@ -214,7 +249,9 @@ class TimedOutPingTest(unittest.TestCase):
     def test_a_timed_out_limited_stream_is_still_limited(self) -> None:
         text = stream(rate_limit_line("rejected", RESET_EPOCH))
         runner = _runner((124, text, "timed out after 120s"))
-        outcome = run_ping(_CONFIG, _STATE_DIR, runner=runner, base_env={})
+        outcome = run_ping(
+            _CLAUDE, _MODEL, _PROMPT, _STATE_DIR, runner=runner, base_env={}
+        )
         self.assertEqual((outcome.kind, outcome.resets_at), (OUTCOME_LIMITED, RESET_AT))
 
 

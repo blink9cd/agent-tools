@@ -13,8 +13,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from ping_output import OUTCOME_FAILED, PingOutcome
-from state_store import PrimerState
+from ping_output import OUTCOME_FAILED, OUTCOME_SIGNED_OUT, PingOutcome
+from state_store import TargetState
 
 WINDOW_LENGTH = timedelta(hours=5)
 # How far past a full window from the ping a reported end is still believed. A window
@@ -29,6 +29,7 @@ _MINUTES_PER_HOUR = 60
 SOURCE_SERVER = "server"
 SOURCE_ESTIMATED = "estimated"
 SOURCE_MANUAL = "manual"
+OUTCOME_WEEKLY_GUARDED = "weekly_guarded"
 
 
 class TickAction(StrEnum):
@@ -48,6 +49,33 @@ def decide_tick(
     if window_ends_at is None or now >= window_ends_at:
         return TickAction.PING
     return TickAction.WAIT_FOR_WINDOW_END
+
+
+def is_weekly_guarded(weekly_remaining: float | None, weekly_floor: float) -> bool:
+    """Whether a target's weekly remaining quota is at or below *weekly_floor*."""
+    return weekly_remaining is not None and weekly_remaining <= weekly_floor
+
+
+def apply_weekly_guard(
+    state: TargetState,
+    *,
+    checked_at: datetime,
+    five_hour_remaining: float | None,
+    weekly_remaining: float,
+    weekly_resets_at: datetime | None,
+) -> TargetState:
+    """Record a weekly-guard skip without incrementing ``consecutive_failures``."""
+    return replace(
+        state,
+        window_ends_at=None,
+        window_end_source=None,
+        last_attempt_at=checked_at,
+        last_outcome=OUTCOME_WEEKLY_GUARDED,
+        signed_out_since=None,
+        five_hour_remaining=five_hour_remaining,
+        weekly_remaining=weekly_remaining,
+        weekly_resets_at=weekly_resets_at,
+    )
 
 
 def duration_text(delta: timedelta) -> str:
@@ -87,13 +115,24 @@ def trusted_window_end(outcome: PingOutcome, pinged_at: datetime) -> PingOutcome
 
 
 def apply_outcome(
-    state: PrimerState, outcome: PingOutcome, pinged_at: datetime
-) -> PrimerState:
+    state: TargetState, outcome: PingOutcome, pinged_at: datetime
+) -> TargetState:
     """The state after a ping sent at *pinged_at* produced *outcome*.
 
     Every outcome records *pinged_at* as the last attempt; only one that did not fail
     records it as the last successful ping too.
     """
+    if outcome.kind == OUTCOME_SIGNED_OUT:
+        # The window end and last successful ping stay untouched; consecutive_failures
+        # resets to 0 so the failure-streak alert does not double-fire alongside the
+        # signed-out pause alert.
+        return replace(
+            state,
+            last_outcome=outcome.kind,
+            consecutive_failures=0,
+            last_attempt_at=pinged_at,
+            signed_out_since=state.signed_out_since or pinged_at,
+        )
     if outcome.kind == OUTCOME_FAILED:
         # The window end is left alone, so the very next tick retries the ping.
         return replace(
@@ -101,22 +140,24 @@ def apply_outcome(
             last_outcome=outcome.kind,
             consecutive_failures=state.consecutive_failures + 1,
             last_attempt_at=pinged_at,
+            signed_out_since=None,
         )
     if outcome.resets_at is not None:
         ends_at, source = outcome.resets_at, SOURCE_SERVER
     else:
         ends_at, source = pinged_at + WINDOW_LENGTH, SOURCE_ESTIMATED
-    return PrimerState(
+    return TargetState(
         window_ends_at=ends_at,
         window_end_source=source,
         last_ping_at=pinged_at,
+        last_attempt_at=pinged_at,
         last_outcome=outcome.kind,
         consecutive_failures=0,
-        last_attempt_at=pinged_at,
+        signed_out_since=None,
     )
 
 
-def record_manual_last_run(state: PrimerState, last_run: datetime) -> PrimerState:
+def record_manual_last_run(state: TargetState, last_run: datetime) -> TargetState:
     """The state after the operator reports a ping at *last_run* via ``--last-run``.
 
     The last attempt is left alone: this tool did not send that ping.

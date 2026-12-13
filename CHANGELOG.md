@@ -2,6 +2,43 @@
 
 Notable changes to this project, newest first.
 
+## 0.6.0 - 2026-12-13
+
+### Changed
+
+- Renamed the project and package from `claude-tools` to `agent-tools` to reflect
+  multi-agent support.
+
+### Added
+
+- Multi-agent 5-hour usage window priming in `usage_window_primer` for `claude`,
+  `agy_gemini`, and `agy_3p`: repeatable `--enable` on `--mode install` (defaulting to
+  `claude`), `--mode set-target --target <id> --state on|off` to toggle targets without
+  reloading the scheduler, schema v2 `config.json` and `state.json` with automatic v1
+  migration, shared zero-cost `agy usage --json` pre-checks and post-ping reset
+  confirmation, `--weekly-floor` weekly-quota guard (`weekly_guarded`), continue-on-error
+  per-target ticks, and the opt-in `USAGE_WINDOW_PRIMER_LIVE_AGY=1` live test suite.
+- Multi-agent HTML status rendering (`status.html`) with a summary strip and per-target
+  cards showing each target's 5-hour window and weekly quota.
+- Multi-agent `usage_window_primer_menubar` Swift menu-bar tray displaying per-target
+  5-hour countdowns and weekly remaining quota, per-target enable/disable toggles (via
+  `--mode set-target`), and a Ping Now action for all enabled targets.
+
+## 0.5.0 - 2026-12-13
+
+### Added
+
+- `usage_window_primer` renders a self-contained, script-free HTML status page
+  (`status.html`) via `--mode render-status`, and refreshes it automatically on `install`
+  and `tick`, built on the vendored `status_page_kit` and `atomic_write` libraries.
+- `usage_window_primer_menubar` adds an optional native macOS 14+ Swift menu-bar tray
+  (`python usage_window_primer_menubar/menubar.py --mode install`) showing the active
+  five-hour window, ping health, status window, log, Ping Now, and agent switches, with
+  native Swift template and Dock icons (no Inkscape build dependency).
+- Vendored `status_page_kit`, `atomic_write`, `launchd_agent`, `signed_app`, `swift_gate`,
+  `pyproject_config`, `venv_prune`, `nested_checkout`, `tool_subdirs`, and `menubar_kit`
+  with their test suites.
+
 ## 0.4.0 - 2026-12-07
 
 ### Added

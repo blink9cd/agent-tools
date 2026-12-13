@@ -1,1 +1,1 @@
-failed window_ends_at=none CLI error: OAuth session expired
+claude signed_out window_ends_at=none CLI error: OAuth session expired

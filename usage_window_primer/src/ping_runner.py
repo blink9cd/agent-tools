@@ -11,20 +11,26 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from ping_output import (
     NO_RESULT_DETAIL,
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
+    OUTCOME_SIGNED_OUT,
     PingOutcome,
     describe_last_event,
+    is_auth_error,
+    parse_auth_status_logged_in,
     parse_ping_output,
 )
 from process_run import TIMEOUT_EXIT_CODE, Runner, run_process
-from state_store import PrimerConfig
 
 PING_TIMEOUT_SECONDS = 120.0
+# Local auth-status probe: reads local CLI auth state and sends no message.
+AUTH_STATUS_TIMEOUT_SECONDS: Final = 30.0
 # Keeps every CLAUDE.md (user, project, and local) out of the ping's context.
 DISABLE_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
 # Removed from the inherited environment: each makes the CLI authenticate with an API key
@@ -42,6 +48,19 @@ PING_ENV_DROPPED = frozenset(
 )
 # The longest slice of a failing ping's stderr carried into its log line.
 _DETAIL_MAX_CHARS = 200
+
+
+@dataclass(frozen=True)
+class AuthProbeResult:
+    """What one local ``claude auth status`` probe established."""
+
+    logged_in: bool | None
+    detail: str
+
+
+def build_auth_status_command(claude_path: str) -> list[str]:
+    """The argument vector for one local ``claude auth status`` probe."""
+    return [claude_path, "auth", "status"]
 
 
 def build_ping_command(claude_path: str, model: str, prompt: str) -> list[str]:
@@ -93,7 +112,8 @@ def _failure_detail(code: int, stdout: str, stderr: str, outcome: PingOutcome) -
             f"exit {code}: {stderr_detail}; last event: {describe_last_event(stdout)}"
         )
     failed_result = (
-        outcome.kind == OUTCOME_FAILED and outcome.detail != NO_RESULT_DETAIL
+        outcome.kind in (OUTCOME_FAILED, OUTCOME_SIGNED_OUT)
+        and outcome.detail != NO_RESULT_DETAIL
     )
     if failed_result and stderr_detail:
         return f"exit {code}: {outcome.detail}; stderr: {stderr_detail}"
@@ -101,7 +121,9 @@ def _failure_detail(code: int, stdout: str, stderr: str, outcome: PingOutcome) -
 
 
 def run_ping(
-    config: PrimerConfig,
+    claude_path: str,
+    model: str,
+    prompt: str,
     state_dir: Path,
     *,
     runner: Runner = run_process,
@@ -112,7 +134,7 @@ def run_ping(
     A `limited` stream is trusted even from a failing exit: an account at its limit is
     exactly when the CLI exits with an error yet still reports the reset time.
     """
-    argv = build_ping_command(config.claude_path, config.model, config.prompt)
+    argv = build_ping_command(claude_path, model, prompt)
     env = build_ping_env(base_env)
     code, stdout, stderr = runner(argv, PING_TIMEOUT_SECONDS, env, state_dir)
     outcome = parse_ping_output(stdout)
@@ -120,5 +142,36 @@ def run_ping(
         return outcome
     if code != 0:
         detail = _failure_detail(code, stdout, stderr, outcome)
+        if outcome.kind == OUTCOME_SIGNED_OUT or (
+            outcome.detail == NO_RESULT_DETAIL and is_auth_error(stderr)
+        ):
+            return PingOutcome(OUTCOME_SIGNED_OUT, None, detail)
         return PingOutcome(OUTCOME_FAILED, None, detail)
     return outcome
+
+
+def probe_auth_status(
+    claude_path: str,
+    state_dir: Path,
+    *,
+    runner: Runner = run_process,
+    base_env: Mapping[str, str] = os.environ,
+    timeout_seconds: float = AUTH_STATUS_TIMEOUT_SECONDS,
+) -> AuthProbeResult:
+    """Run ``claude auth status`` from *state_dir* and report whether it is signed in.
+
+    Never raises: a non-zero exit without parseable ``loggedIn: false``, a timeout, or
+    unexpected output returns ``logged_in=None`` with a bounded diagnostic detail.
+    """
+    argv = build_auth_status_command(claude_path)
+    env = build_ping_env(base_env)
+    code, stdout, stderr = runner(argv, timeout_seconds, env, state_dir)
+    logged_in = parse_auth_status_logged_in(stdout)
+    if logged_in is True and code == 0:
+        return AuthProbeResult(True, "auth status reports loggedIn=true")
+    if logged_in is False:
+        return AuthProbeResult(False, "auth status reports loggedIn=false")
+    stderr_detail = stderr.strip()[:_DETAIL_MAX_CHARS]
+    stdout_detail = stdout.strip()[:_DETAIL_MAX_CHARS]
+    extra = stderr_detail or stdout_detail or "unparseable output"
+    return AuthProbeResult(None, f"auth status probe failed (exit {code}): {extra}")

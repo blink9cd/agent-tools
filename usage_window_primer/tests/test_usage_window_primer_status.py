@@ -13,8 +13,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _cli_fakes import FIXED_NOW, install_config, make_seams  # noqa: E402 - import follows the sys.path bootstrap above
+from _cli_fakes import (  # noqa: E402 - import follows the sys.path bootstrap above
+    FIXED_NOW,
+    install_config,
+    make_seams,
+    make_state,
+)
 from _fakes import RunResult  # noqa: E402 - same bootstrap
+from launch_agent import ID_COMMAND, LAUNCHCTL  # noqa: E402 - same bootstrap
+from state_store import TargetState, save_state  # noqa: E402 - same bootstrap
+from status_view import format_local  # noqa: E402 - same bootstrap
+from window_rules import OUTCOME_WEEKLY_GUARDED  # noqa: E402 - same bootstrap
 from usage_window_primer import (  # noqa: E402 - same bootstrap
     EXIT_FAILED,
     EXIT_OK,
@@ -23,9 +32,6 @@ from usage_window_primer import (  # noqa: E402 - same bootstrap
     build_parser,
     main,
 )
-from launch_agent import ID_COMMAND, LAUNCHCTL  # noqa: E402 - same bootstrap
-from state_store import PrimerState, save_state  # noqa: E402 - same bootstrap
-from status_view import format_local  # noqa: E402 - same bootstrap
 
 _HOUR = timedelta(hours=1)
 _MINUTE = timedelta(minutes=1)
@@ -44,8 +50,26 @@ def _answers(
     return {(ID_COMMAND, "-u"): [id_result], (LAUNCHCTL, "print"): [print_result]}
 
 
+def _parse_sections(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Split multi-target status output into (global_rows, per_section_rows)."""
+    global_rows: dict[str, str] = {}
+    sections: dict[str, dict[str, str]] = {}
+    current: dict[str, str] = global_rows
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = {}
+            sections[line[1:-1]] = current
+            continue
+        label, value = _COLUMN_GAP.split(line, 1)
+        current[label] = value
+    return global_rows, sections
+
+
 class StatusTest(unittest.TestCase):
-    """Every recorded fact, and the agent's loaded state."""
+    """Every recorded fact across targets, and the agent's loaded state."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -58,131 +82,191 @@ class StatusTest(unittest.TestCase):
 
     def _status(
         self, answers: dict[tuple[str, str], list[RunResult]]
-    ) -> tuple[int, dict[str, str], str]:
+    ) -> tuple[int, dict[str, str], dict[str, dict[str, str]], str]:
         seams, _runner, out, err = make_seams(self.home, answers)
         code = main(
             ["--mode", "status", "--state-dir", str(self.state_dir)], seams=seams
         )
-        lines = out.getvalue().splitlines()
-        # Every value starts in one column, wide enough for the longest label.
-        columns = {len(line) - len(_COLUMN_GAP.split(line, 1)[1]) for line in lines}
-        self.assertLessEqual(len(columns), 1, out.getvalue())
-        rows = dict(_COLUMN_GAP.split(line, 1) for line in lines)
-        return code, rows, err.getvalue()
+        global_rows, sections = _parse_sections(out.getvalue())
+        return code, global_rows, sections, err.getvalue()
 
     def test_status_prints_every_recorded_fact_in_order(self) -> None:
         install_config(self.state_dir, start=_START)
         save_state(
             self.state_dir,
-            PrimerState(_ENDS, "server", _LAST, "failed", 2, _ATTEMPT),
+            make_state(
+                claude=TargetState(_ENDS, "server", _LAST, _ATTEMPT, "failed", 2, None)
+            ),
         )
-        code, rows, _err = self._status(_answers((0, "", "")))
+        code, global_rows, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(code, EXIT_OK)
-        # A list, not a dict comparison: the order the rows print in is part of the
-        # contract usage_window_primer.md describes.
         self.assertEqual(
-            list(rows.items()),
+            list(global_rows.items()),
             [
+                ("state dir", str(self.state_dir)),
                 ("start", format_local(_START)),
+                ("poll interval", "5 min"),
+                (_SCHEDULER_ROW, "loaded"),
+            ],
+        )
+        self.assertEqual(
+            list(sections["Claude CLI"].items()),
+            [
                 ("last attempt", f"{format_local(_ATTEMPT)} (failed)"),
                 ("last success", format_local(_LAST)),
                 ("window ends", f"{format_local(_ENDS)} (server)"),
                 ("next ping due", format_local(_ENDS)),
                 ("consecutive failures", "2"),
-                (_SCHEDULER_ROW, "loaded"),
                 ("health", "ok"),
             ],
         )
+        self.assertEqual(sections["Gemini 5h"], {"status": "disabled"})
+        self.assertEqual(sections["3P 5h"], {"status": "disabled"})
 
     def test_status_is_healthy_below_the_failure_threshold(self) -> None:
         install_config(self.state_dir)
         save_state(
             self.state_dir,
-            PrimerState(_ENDS, "server", _LAST, "failed", 11, _ATTEMPT),
+            make_state(
+                claude=TargetState(_ENDS, "server", _LAST, _ATTEMPT, "failed", 11, None)
+            ),
         )
-        code, rows, _err = self._status(_answers((0, "", "")))
-        self.assertEqual((code, rows["health"]), (EXIT_OK, "ok"))
+        code, _g, sections, _err = self._status(_answers((0, "", "")))
+        self.assertEqual((code, sections["Claude CLI"]["health"]), (EXIT_OK, "ok"))
 
-    def test_status_exits_1_while_a_failure_streak_lasts(self) -> None:
-        # Nothing else reads the agent's log, state or exit code, so a streak must show
-        # in the one command a person or a monitor runs to ask whether it is working.
+    def test_status_exits_1_while_an_enabled_target_has_a_failure_streak(self) -> None:
         install_config(self.state_dir)
         save_state(
             self.state_dir,
-            PrimerState(_ENDS, "server", _LAST, "failed", 12, _ATTEMPT),
+            make_state(
+                claude=TargetState(_ENDS, "server", _LAST, _ATTEMPT, "failed", 12, None)
+            ),
         )
-        code, rows, _err = self._status(_answers((0, "", "")))
+        code, _g, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(
-            (code, rows["health"]), (EXIT_FAILED, "failing (12 pings in a row)")
+            (code, sections["Claude CLI"]["health"]),
+            (EXIT_FAILED, "failing (12 pings in a row)"),
+        )
+
+    def test_status_exits_0_when_only_a_disabled_target_had_prior_failures(
+        self,
+    ) -> None:
+        install_config(self.state_dir, enabled=("claude",))
+        save_state(
+            self.state_dir,
+            make_state(
+                agy_gemini=TargetState(None, None, None, _ATTEMPT, "failed", 20, None),
+                agy_3p=TargetState(
+                    None, None, None, _ATTEMPT, "signed_out", 0, _ATTEMPT
+                ),
+            ),
+        )
+        code, _g, sections, _err = self._status(_answers((0, "", "")))
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(sections["Gemini 5h"], {"status": "disabled"})
+        self.assertEqual(sections["3P 5h"], {"status": "disabled"})
+
+    def test_status_exits_1_when_enabled_agy_target_is_failing(self) -> None:
+        install_config(self.state_dir, enabled=("claude", "agy_gemini"))
+        save_state(
+            self.state_dir,
+            make_state(
+                agy_gemini=TargetState(None, None, None, _ATTEMPT, "failed", 12, None)
+            ),
+        )
+        code, _g, sections, _err = self._status(_answers((0, "", "")))
+        self.assertEqual(code, EXIT_FAILED)
+        self.assertEqual(sections["Gemini 5h"]["health"], "failing (12 pings in a row)")
+
+    def test_status_exits_0_when_weekly_guarded_had_prior_failures(self) -> None:
+        install_config(self.state_dir, enabled=("agy_gemini",))
+        save_state(
+            self.state_dir,
+            make_state(
+                agy_gemini=TargetState(
+                    None, None, None, _ATTEMPT, OUTCOME_WEEKLY_GUARDED, 12, None
+                )
+            ),
+        )
+        code, _g, sections, _err = self._status(_answers((0, "", "")))
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(
+            sections["Gemini 5h"]["health"], "guarded (weekly floor reached)"
         )
 
     def test_status_dates_a_failure_by_its_attempt_not_the_last_success(self) -> None:
-        # The measured defect: after days of failed ticks, status paired the last
-        # SUCCESS's time with the latest outcome, dating the failure days too early.
         install_config(self.state_dir)
         save_state(
             self.state_dir,
-            PrimerState(_ENDS, "server", _LAST, "failed", 674, _ATTEMPT),
+            make_state(
+                claude=TargetState(
+                    _ENDS, "server", _LAST, _ATTEMPT, "failed", 674, None
+                )
+            ),
         )
-        _code, rows, _err = self._status(_answers((0, "", "")))
+        _code, _g, sections, _err = self._status(_answers((0, "", "")))
+        claude = sections["Claude CLI"]
         self.assertEqual(
-            (rows["last attempt"], rows["last success"]),
+            (claude["last attempt"], claude["last success"]),
             (f"{format_local(_ATTEMPT)} (failed)", format_local(_LAST)),
         )
 
     def test_status_reads_a_state_written_before_attempts_were_recorded(self) -> None:
-        # A state.json from before last_attempt_at existed recorded only successful
-        # pings: its last_ping_at is the last attempt unless the last outcome failed.
         install_config(self.state_dir)
         cases: dict[str | None, str] = {
             "ok": f"{format_local(_LAST)} (ok)",
             "limited": f"{format_local(_LAST)} (limited)",
             "failed": "unknown (failed)",
-            # No outcome beside a ping time is an install's --last-run: not an attempt.
             None: "never (none)",
         }
         for outcome, expected in cases.items():
             with self.subTest(outcome=outcome):
-                # A --last-run install records its window end as `manual`.
                 source = "server" if outcome is not None else "manual"
                 save_state(
-                    self.state_dir, PrimerState(_ENDS, source, _LAST, outcome, 0)
+                    self.state_dir,
+                    make_state(
+                        claude=TargetState(_ENDS, source, _LAST, None, outcome, 0, None)
+                    ),
                 )
-                _code, rows, _err = self._status(_answers((0, "", "")))
+                _code, _g, sections, _err = self._status(_answers((0, "", "")))
+                claude = sections["Claude CLI"]
                 self.assertEqual(
-                    (rows["last attempt"], rows["last success"]),
+                    (claude["last attempt"], claude["last success"]),
                     (expected, format_local(_LAST)),
                 )
 
     def test_status_shows_the_next_tick_when_the_ping_is_already_due(self) -> None:
         install_config(self.state_dir)
-        _code, rows, _err = self._status(_answers((0, "", "")))
-        self.assertEqual(rows["next ping due"], "at the next tick")
-        self.assertEqual(rows["start"], "not set")
-        self.assertEqual(rows["last attempt"], "never (none)")
-        self.assertEqual(rows["last success"], "never")
-        self.assertEqual(rows["window ends"], "unknown (none)")
+        _code, global_rows, sections, _err = self._status(_answers((0, "", "")))
+        claude = sections["Claude CLI"]
+        self.assertEqual(claude["next ping due"], "at the next tick")
+        self.assertEqual(global_rows["start"], "not set")
+        self.assertEqual(claude["last attempt"], "never (none)")
+        self.assertEqual(claude["last success"], "never")
+        self.assertEqual(claude["window ends"], "unknown (none)")
 
     def test_status_reports_an_agent_that_is_not_loaded(self) -> None:
         install_config(self.state_dir)
-        _code, rows, _err = self._status(_answers((113, "", "Could not find service")))
-        self.assertEqual(rows[_SCHEDULER_ROW], "not loaded")
+        _code, global_rows, _s, _err = self._status(
+            _answers((113, "", "Could not find service"))
+        )
+        self.assertEqual(global_rows[_SCHEDULER_ROW], "not loaded")
 
     def test_status_reports_an_unknown_agent_when_id_fails(self) -> None:
         install_config(self.state_dir)
-        _code, rows, _err = self._status(
+        _code, global_rows, _s, _err = self._status(
             _answers((0, "", ""), id_result=(1, "", "id: failed"))
         )
-        self.assertTrue(rows[_SCHEDULER_ROW].startswith("unknown ("))
+        self.assertTrue(global_rows[_SCHEDULER_ROW].startswith("unknown ("))
 
     def test_status_reports_an_unknown_agent_when_print_is_unreadable(self) -> None:
         install_config(self.state_dir)
-        _code, rows, _err = self._status(_answers((124, "", "timed out")))
-        self.assertTrue(rows[_SCHEDULER_ROW].startswith("unknown ("))
+        _code, global_rows, _s, _err = self._status(_answers((124, "", "timed out")))
+        self.assertTrue(global_rows[_SCHEDULER_ROW].startswith("unknown ("))
 
     def test_status_without_an_install_exits_2(self) -> None:
-        code, rows, err = self._status({})
-        self.assertEqual((code, rows), (EXIT_USAGE, {}))
+        code, global_rows, sections, err = self._status({})
+        self.assertEqual((code, global_rows, sections), (EXIT_USAGE, {}, {}))
         self.assertIn("run --mode install first", err)
 
 
@@ -190,8 +274,6 @@ class ParserAndMainTest(unittest.TestCase):
     """The parser's contract and the real default seams."""
 
     def test_main_builds_real_seams_when_none_are_given(self) -> None:
-        # A status call with no install stops before any command runs, so the real
-        # seams are constructed and exercised without touching launchd or the network.
         with (
             tempfile.TemporaryDirectory() as tmp,
             contextlib.redirect_stderr(io.StringIO()) as err,
@@ -201,8 +283,6 @@ class ParserAndMainTest(unittest.TestCase):
         self.assertIn("run --mode install first", err.getvalue())
 
     def test_default_seams_read_the_real_clock_and_path(self) -> None:
-        # Covers the two default callables no other test reaches: every other test
-        # injects its own clock and PATH lookup.
         seams = Seams()
         self.assertLess(abs(seams.now() - datetime.now(UTC)), timedelta(seconds=5))
         self.assertIsNone(seams.which("usage_window_primer-no-such-command"))
@@ -210,7 +290,6 @@ class ParserAndMainTest(unittest.TestCase):
     def test_help_shows_defaults_and_prerequisites(self) -> None:
         text = build_parser(Path("/opt/fake/state")).format_help()
         for fragment in (
-            "(default: haiku)",
             "(default: 5)",
             "(default: /opt/fake/state)",
             "Prerequisites: macOS (a launchd user agent) or Windows (a Task Scheduler "

@@ -1,6 +1,6 @@
 """The state directory's guard: a name every layer can carry, and an owner nobody else shares.
 
-Every tick runs the ``claude_path`` that config.json names, from the state directory. So a
+Every tick runs the ``binary_path`` that config.json names, from the state directory. So a
 directory another account can write to lets that account choose what runs as this user:
 on POSIX, install and every tick refuse one that is not owned by the effective user, or
 that its group or anyone else can write. A directory install creates is owner-only. An
@@ -104,11 +104,13 @@ def state_dir_problem(
     if not posix:
         return None
     try:
-        info = path.stat()
+        info = path.lstat()
     except FileNotFoundError:
         return None
     except OSError as exc:
         return f"the state directory cannot be read: {exc}"
+    if stat.S_ISLNK(info.st_mode):
+        return f"the state directory {path} is a symlink; use a real directory"
     if not stat.S_ISDIR(info.st_mode):
         return f"the state directory {path} is not a directory"
     if info.st_uid != euid():

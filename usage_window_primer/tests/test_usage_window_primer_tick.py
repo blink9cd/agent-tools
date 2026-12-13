@@ -20,7 +20,9 @@ from _cli_fakes import (  # noqa: E402 - import follows the sys.path bootstrap a
     FIXED_NOW,
     PRIVATE_DIR_MODE,
     install_config,
+    make_config,
     make_seams,
+    make_state,
 )
 from _fakes import (  # noqa: E402 - same bootstrap
     ERROR_RESULT,
@@ -43,8 +45,7 @@ from usage_window_primer import (  # noqa: E402 - same bootstrap
 from state_store import (  # noqa: E402 - same bootstrap
     LOG_FILENAME,
     STATE_FILENAME,
-    PrimerConfig,
-    PrimerState,
+    TargetState,
     load_state,
     save_config,
     save_state,
@@ -54,8 +55,8 @@ _HOUR = timedelta(hours=1)
 _OK_STREAM = stream(rate_limit_line("allowed", RESET_EPOCH), SUCCESS_RESULT)
 _OFFLINE: RunResult = (1, "", "offline")
 _SHOWN: RunResult = (0, "", "")
-_FAILING_TITLE = "Claude usage window primer is failing"
-_RECOVERED_TITLE = "Claude usage window primer recovered"
+_FAILING_TITLE = "Claude CLI usage window primer is failing"
+_RECOVERED_TITLE = "Claude CLI usage window primer recovered"
 # An expired-login-shaped error result whose raw JSON line holds the six characters of an
 # escaped lone surrogate, which json.loads decodes into the character itself. The
 # backslash is chr(92): an editing tool can decode a typed escape into the raw character.
@@ -115,7 +116,11 @@ class TickTest(unittest.TestCase):
 
     def test_tick_inside_an_open_window_does_nothing(self) -> None:
         install_config(self.state_dir)
-        saved = PrimerState(FIXED_NOW + _HOUR, "server", FIXED_NOW - _HOUR, "ok", 0)
+        saved = make_state(
+            claude=TargetState(
+                FIXED_NOW + _HOUR, "server", FIXED_NOW - _HOUR, None, "ok", 0, None
+            )
+        )
         save_state(self.state_dir, saved)
         code, commands, _err = self._tick({})
         self.assertEqual((code, commands), (EXIT_OK, []))
@@ -126,18 +131,28 @@ class TickTest(unittest.TestCase):
         install_config(self.state_dir)
         save_state(
             self.state_dir,
-            PrimerState(FIXED_NOW - _HOUR, "server", FIXED_NOW - 6 * _HOUR, "ok", 0),
+            make_state(
+                claude=TargetState(
+                    FIXED_NOW - _HOUR,
+                    "server",
+                    FIXED_NOW - 6 * _HOUR,
+                    None,
+                    "ok",
+                    0,
+                    None,
+                )
+            ),
         )
         code, commands, _err = self._tick({(FAKE_CLAUDE, "-p"): [(0, _OK_STREAM, "")]})
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0][:2], [FAKE_CLAUDE, "-p"])
         self.assertEqual(
-            load_state(self.state_dir),
-            PrimerState(RESET_AT, "server", FIXED_NOW, "ok", 0, FIXED_NOW),
+            load_state(self.state_dir).targets["claude"],
+            TargetState(RESET_AT, "server", FIXED_NOW, FIXED_NOW, "ok", 0, None),
         )
         log = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")
-        self.assertIn(" ok window_ends_at=2026-01-01T18:00:00+00:00 ", log)
+        self.assertIn(" claude ok window_ends_at=2026-01-01T18:00:00+00:00 ", log)
 
     def test_tick_with_no_recorded_window_pings(self) -> None:
         install_config(self.state_dir)
@@ -146,17 +161,20 @@ class TickTest(unittest.TestCase):
 
     def test_a_failed_ping_exits_1_and_keeps_the_window(self) -> None:
         install_config(self.state_dir)
-        prior = PrimerState(FIXED_NOW - _HOUR, "server", FIXED_NOW - 6 * _HOUR, "ok", 2)
-        save_state(self.state_dir, prior)
+        prior = TargetState(
+            FIXED_NOW - _HOUR, "server", FIXED_NOW - 6 * _HOUR, None, "ok", 2, None
+        )
+        save_state(self.state_dir, make_state(claude=prior))
         code, _commands, _err = self._tick({(FAKE_CLAUDE, "-p"): [(1, "", "offline")]})
         self.assertEqual(code, EXIT_FAILED)
-        state = load_state(self.state_dir)
+        state = load_state(self.state_dir).targets["claude"]
         self.assertEqual(state.window_ends_at, prior.window_ends_at)
         self.assertEqual(
             (state.last_outcome, state.consecutive_failures), ("failed", 3)
         )
         self.assertIn(
-            " failed ", (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")
+            " claude failed ",
+            (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8"),
         )
 
     def test_a_multi_line_failure_detail_writes_one_log_line(self) -> None:
@@ -184,8 +202,8 @@ class TickTest(unittest.TestCase):
         self.assertEqual(code, EXIT_FAILED)
         log = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")
         (line,) = log.splitlines()
-        # The detail follows the moment, the kind and the window end.
-        detail = line.split(" ", 3)[3]
+        # The detail follows the moment, target id, kind, and window end.
+        detail = line.split(" ", 4)[4]
         self.assertEqual(len(detail), LOG_DETAIL_MAX_CHARS)
 
     def test_terminal_escapes_in_the_detail_never_reach_the_log(self) -> None:
@@ -219,7 +237,7 @@ class TickTest(unittest.TestCase):
         frozen = stream(rate_limit_line("allowed", 253402300000), SUCCESS_RESULT)
         code, _commands, _err = self._tick({(FAKE_CLAUDE, "-p"): [(0, frozen, "")]})
         self.assertEqual(code, EXIT_OK)
-        state = load_state(self.state_dir)
+        state = load_state(self.state_dir).targets["claude"]
         self.assertEqual(
             (state.window_ends_at, state.window_end_source),
             (FIXED_NOW + timedelta(hours=5), "estimated"),
@@ -232,7 +250,7 @@ class TickTest(unittest.TestCase):
         # Regression: install refuses a claude.cmd now, but a config.json recorded
         # before that fix still named one, and every tick ran it through cmd.exe.
         shim = "C:\\fake\\npm\\claude.CMD"
-        config = PrimerConfig(None, "haiku", "Reply with: ok", 5, shim)
+        config = make_config(claude_path=shim, prompt="Reply with: ok")
         save_config(self.state_dir, config)
         seams, runner, _out, err = make_seams(
             self.home, {(shim, "-p"): [(0, _OK_STREAM, "")]}, platform="win32"
@@ -246,7 +264,7 @@ class TickTest(unittest.TestCase):
     def test_a_recorded_batch_shim_still_runs_off_windows(self) -> None:
         # Only Windows starts a .cmd through cmd.exe; elsewhere the name is just a name.
         shim = "/opt/fake/bin/claude.cmd"
-        config = PrimerConfig(None, "haiku", "Reply with: ok", 5, shim)
+        config = make_config(claude_path=shim, prompt="Reply with: ok")
         save_config(self.state_dir, config)
         seams, runner, _out, err = make_seams(
             self.home, {(shim, "-p"): [(0, _OK_STREAM, "")]}
@@ -275,7 +293,7 @@ class TickTest(unittest.TestCase):
         limited = stream(rate_limit_line("rejected", RESET_EPOCH), ERROR_RESULT)
         code, _commands, _err = self._tick({(FAKE_CLAUDE, "-p"): [(1, limited, "")]})
         self.assertEqual(code, EXIT_OK)
-        state = load_state(self.state_dir)
+        state = load_state(self.state_dir).targets["claude"]
         self.assertEqual(
             (state.window_ends_at, state.last_outcome), (RESET_AT, "limited")
         )
@@ -286,7 +304,9 @@ class TickTest(unittest.TestCase):
         recorded.write_text(_OK_STREAM, encoding="utf-8", newline="\n")
         code, commands, _err = self._tick({}, "--ping-output-file", str(recorded))
         self.assertEqual((code, commands), (EXIT_OK, []))
-        self.assertEqual(load_state(self.state_dir).window_ends_at, RESET_AT)
+        self.assertEqual(
+            load_state(self.state_dir).targets["claude"].window_ends_at, RESET_AT
+        )
 
     def test_a_missing_ping_output_file_exits_2(self) -> None:
         install_config(self.state_dir)
@@ -334,7 +354,11 @@ class TickAlertTest(unittest.TestCase):
         # An ended window, so the tick pings.
         save_state(
             self.state_dir,
-            PrimerState(FIXED_NOW - _HOUR, "server", None, "failed", failures),
+            make_state(
+                claude=TargetState(
+                    FIXED_NOW - _HOUR, "server", None, None, "failed", failures, None
+                )
+            ),
         )
 
     def _tick(
@@ -355,7 +379,10 @@ class TickAlertTest(unittest.TestCase):
         (notification,) = self._notifications(commands)
         self.assertEqual(
             notification[-2:],
-            [_FAILING_TITLE, "12 pings in a row have failed. Latest: exit 1: offline"],
+            [
+                _FAILING_TITLE,
+                "Claude CLI: 12 pings in a row have failed. Latest: exit 1: offline",
+            ],
         )
         self.assertEqual(err, "")
 
@@ -384,7 +411,10 @@ class TickAlertTest(unittest.TestCase):
         (notification,) = self._notifications(commands)
         self.assertEqual(
             notification[-2:],
-            [_RECOVERED_TITLE, "A ping got through after 12 failures in a row."],
+            [
+                _RECOVERED_TITLE,
+                "Claude CLI: a ping got through after 12 failures in a row.",
+            ],
         )
 
     def test_a_lone_surrogate_in_the_cli_error_still_logs_and_notifies(self) -> None:
@@ -444,7 +474,9 @@ class TickAlertTest(unittest.TestCase):
             if argv[0] == OSASCRIPT:
                 seen.append(
                     (
-                        load_state(self.state_dir).consecutive_failures,
+                        load_state(self.state_dir)
+                        .targets["claude"]
+                        .consecutive_failures,
                         (self.state_dir / LOG_FILENAME).exists(),
                     )
                 )

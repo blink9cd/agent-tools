@@ -18,8 +18,9 @@ python usage_window_primer/usage_window_primer.py --mode tick --state-dir "$dir"
 cat "$dir/state.json"
 ```
 
-Every field must equal `expected_state.json` except `last_attempt_at` and `last_ping_at`,
-which both hold the moment the tick ran, and `window_ends_at`, five hours after it. The
+Every field must equal `expected_state.json` except `targets.claude.last_attempt_at` and
+`targets.claude.last_ping_at`, which both hold the moment the tick ran, and
+`targets.claude.window_ends_at`, five hours after it. The
 recording reports a window end that has long passed, and a tick believes a reported end
 only when it falls within the next five hours (fifteen minutes' slack aside). So the tick
 records its own estimate, source `estimated`, and the line it adds to `usage_window_primer.log`
@@ -34,8 +35,9 @@ every test run, against the real clock as here, so the pair cannot drift from th
 `ping_output_error.jsonl` is a ping the CLI answered with an error. Its shape was measured
 on a real expired login: the result event's `subtype` still reads `success`, only
 `is_error` marks the failure, and the CLI's own explanation is in its `result` text. That
-wording is illustrative; the real text was not captured. The same recipe, pointed at it,
-exits 1 and writes one log line:
+wording is illustrative; the real text was not captured. Because it is an authentication
+error, the tick classifies it as `signed_out`, pauses cleanly (exits 0), and writes one
+log line:
 
 ```bash
 dir=$(mktemp -d "${TMPDIR:-/tmp}/usage_window_primer.XXXXXX")

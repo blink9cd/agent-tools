@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "bundle_id": "local.usage-window-primer.menubar",
+  "launchd_label": "local.usage-window-primer.menubar",
+  "display_name": "Usage Window Primer",
+  "app_name": "Usage Window Primer.app",
+  "executable": "usage-window-primer-menubar",
+  "data_dir": "Library/Application Support/usage-window-primer-menubar",
+  "app_dir": "Applications",
+  "settings_file": "Library/Application Support/usage-window-primer-menubar/settings.json",
+  "signing_config": ".config/swift_gate/signing.toml",
+  "launch_agents_dir": "Library/LaunchAgents",
+  "primer_label": "local.usage-window-primer",
+  "state_dir": ".usage_window_primer"
+}

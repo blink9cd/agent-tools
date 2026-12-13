@@ -1,21 +1,22 @@
-# claude-tools
+# agent-tools
 
-Small, local tools for working with a Claude subscription. Each tool lives in its own folder
+Small, local tools for working with Claude and Antigravity subscriptions. Each tool lives in its own folder
 with its own guide; the folders beside them that hold no tool are the shared libraries the
 tools and their tests use, shipped with their own tests.
 
 | Tool | What it does |
 | --- | --- |
-| [`usage_window_primer`](usage_window_primer/usage_window_primer.md) | Keeps a 5-hour usage window running while the machine is unattended |
+| [`usage_window_primer`](usage_window_primer/usage_window_primer.md) | Keeps 5-hour usage windows running for Claude and Antigravity while the machine is unattended |
+| [`usage_window_primer_menubar`](usage_window_primer_menubar/menubar.md) | Optional macOS menu-bar tray for `usage_window_primer` |
 | [`remote_session_reviver`](remote_session_reviver/remote_session_reviver.md) | Brings Claude desktop Code sessions back within reach of your phone after the app relaunches |
 
-Not affiliated with or endorsed by Anthropic.
+Not affiliated with or endorsed by Anthropic or Google.
 
 Clone the repository, then run every command below from inside it:
 
 ```bash
-git clone <repository-url> claude-tools
-cd claude-tools || exit
+git clone <repository-url> agent-tools
+cd agent-tools || exit
 ```
 
 ## Install
@@ -42,14 +43,16 @@ which the test suites need. `remote_session_reviver` needs no Python at all.
 
 ## usage_window_primer
 
-A Claude subscription's 5-hour usage window starts on the first message after the previous
-window ended. If you step away when a window ends, the next one does not start until you
-come back. usage_window_primer sends a tiny headless message as soon as the recorded window has
-ended, so a fresh window is already running when you return.
+Claude and Antigravity subscriptions use fixed 5-hour usage windows that start on the
+first message after the previous window ended. If you step away when a window ends, the
+next one does not start until you come back. `usage_window_primer` primes each enabled
+target (`claude`, `agy_gemini`, `agy_3p`) as soon as its recorded window has ended, so a
+fresh window is already running when you return.
 
 ### Requirements
 
-- macOS, with the Claude Code CLI (`claude`) on `PATH` and signed in.
+- macOS, with the CLI for each enabled target on `PATH` and signed in: `claude` (Claude
+  Code CLI) for `claude`, and `agy` (Antigravity CLI) for `agy_gemini` and `agy_3p`.
 - Python 3.12 or newer. The stock `python3` on macOS is too old; install 3.12 or newer,
   for example from python.org or Homebrew, and make the venv in *Install* with it.
 - Windows: a Task Scheduler backend is included but has not been run on a Windows machine
@@ -62,14 +65,43 @@ python usage_window_primer/usage_window_primer.py --mode install
 python usage_window_primer/usage_window_primer.py --mode status
 ```
 
+By default `--mode install` enables `claude`. Pass repeatable `--enable` flags (for
+example `--enable claude --enable agy_gemini --enable agy_3p`) to choose targets at
+install, or toggle any target later without reloading the scheduler via
+`--mode set-target --target <id> --state on|off`.
+
 Install writes a launchd user agent and loads it, recording the absolute paths of the
-interpreter it ran under (the venv's), the script, and `claude`. If any of them moves, or
+interpreter it ran under (the venv's), the script, and the CLI executable(s) (`claude` /
+`agy`) for the enabled targets. If any of them moves, or
 the venv is deleted, run install again. From then on macOS runs the tool every few
 minutes, on wake and at login, with no terminal or app open. `--mode uninstall` removes
 the agent and keeps the recorded state. Every option, the exit codes, and what each run
 records are in [`usage_window_primer/usage_window_primer.md`](usage_window_primer/usage_window_primer.md).
 
+### Optional macOS menu-bar tray
+
+An optional native Swift menu-bar tray (`usage_window_primer_menubar`) shows each
+enabled target's five-hour window, remaining 5h and weekly quota (for Antigravity targets),
+schedule, and aggregate health, and provides actions to open the HTML status window, open
+the log, trigger a ping now (for all enabled targets), toggle
+individual targets (`--mode set-target`), and toggle the primer agent or Start at login.
+It needs macOS 14 or newer, Python 3.12 or newer, and Xcode or the Xcode Command
+Line Tools (`swift` and `codesign`, with a local signing identity in
+`~/.config/swift_gate/signing.toml` outside every checkout). Its icons are drawn natively in
+Swift, so no Inkscape or external icon toolchain is required:
+
+```bash
+python usage_window_primer_menubar/menubar.py --mode install
+python usage_window_primer_menubar/menubar.py --mode status
+```
+
+See [`usage_window_primer_menubar/menubar.md`](usage_window_primer_menubar/menubar.md) for
+every mode (`version`, `build`, `install`, `uninstall`, `status`, `enable`, `disable`,
+`switch`), options, and exit codes.
+
 ### The ping and what it costs
+
+For `claude`:
 
 ```bash
 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 claude -p "Reply with the single word: ok" --model haiku --setting-sources "" --tools "" --strict-mcp-config --no-session-persistence --max-turns 1 --output-format stream-json --verbose
@@ -80,12 +112,20 @@ on 2026-10-19: 3,697 input tokens per ping. A successful ping goes out at most o
 retried on the next tick. A ping counts against your
 usage like any other message.
 
+For `agy_gemini` and `agy_3p`, one shared zero-cost `agy usage --json` query checks both
+buckets before any prompt is sent. If a bucket's 5-hour window is already open, no prompt
+runs; if its weekly remaining fraction is at or below `--weekly-floor`, the tick records
+`weekly_guarded` and skips priming. Otherwise it sends one short `agy --print` prompt with
+the target's configured model and follows up with `agy usage --json` to confirm the
+authoritative reset time.
+
 ### Where the window end comes from
 
-Each ping's stream output includes a `rate_limit_event` carrying the window's reset time,
-and the tool times the next ping from it. That event is observed in the CLI's output, not a
-documented interface: a CLI update could change or remove it. When it is missing, the tool
-falls back to the ping time plus five hours.
+For `claude`, each ping's stream output includes a `rate_limit_event` carrying the window's
+reset time, and the tool times the next ping from it. That event is observed in the CLI's
+output, not a documented interface: a CLI update could change or remove it. For
+`agy_gemini` and `agy_3p`, the reset time comes from `agy usage --json`. When a server
+reset time is missing, the tool falls back to the ping time plus five hours.
 
 ### Known limits
 
@@ -187,11 +227,29 @@ pins, each suite runs from its own folder's test file:
 
 ```bash
 python usage_window_primer/test_usage_window_primer.py
+python usage_window_primer_menubar/test_menubar.py
+python atomic_write/test_atomic_write.py
 python bounded_run/test_bounded_run.py
 python help_formatter/test_help_formatter.py
+python launchd_agent/test_launchd_agent.py
 python live_pid_guard/test_live_pid_guard.py
+python menubar_kit/test_menubar_kit.py
+python nested_checkout/test_nested_checkout.py
 python os_schedule_gen/test_os_schedule_gen.py
+python pyproject_config/test_pyproject_config.py
+python signed_app/test_signed_app.py
+python status_page_kit/test_status_page_kit.py
 python stdio_utf8/test_stdio_utf8.py
+python swift_gate/test_swift_gate.py
+python tool_subdirs/test_tool_subdirs.py
+python venv_prune/test_venv_prune.py
+```
+
+On macOS with the Swift toolchain installed, gate the Swift packages too:
+
+```bash
+python swift_gate/swift_gate.py --path usage_window_primer_menubar/app
+python swift_gate/swift_gate.py --path menubar_kit/swift
 ```
 
 The live tests stay opt-in; [`usage_window_primer/usage_window_primer.md`](usage_window_primer/usage_window_primer.md) explains

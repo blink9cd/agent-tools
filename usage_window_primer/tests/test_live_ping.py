@@ -21,7 +21,6 @@ sys.path.insert(0, str(_TOOL_ROOT / "src"))
 
 from ping_output import OUTCOME_FAILED  # noqa: E402 - import follows the sys.path bootstrap above
 from ping_runner import run_ping  # noqa: E402 - same bootstrap
-from state_store import PrimerConfig  # noqa: E402 - same bootstrap
 
 LIVE = os.environ.get("USAGE_WINDOW_PRIMER_LIVE_PING") == "1"
 CLAUDE = shutil.which("claude")
@@ -35,11 +34,10 @@ class LivePingTest(unittest.TestCase):
 
     def test_a_real_ping_reports_a_future_window_end(self) -> None:
         assert CLAUDE is not None
-        config = PrimerConfig(
-            None, "haiku", "Reply with the single word: ok", 5, CLAUDE
-        )
         with tempfile.TemporaryDirectory() as tmp:
-            outcome = run_ping(config, Path(tmp))
+            outcome = run_ping(
+                CLAUDE, "haiku", "Reply with the single word: ok", Path(tmp)
+            )
         self.assertNotEqual(outcome.kind, OUTCOME_FAILED, outcome.detail)
         self.assertIsNotNone(outcome.resets_at)
         assert outcome.resets_at is not None

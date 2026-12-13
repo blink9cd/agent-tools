@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "targets": {
+    "agy_3p": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": null,
+      "last_attempt_at": null,
+      "last_outcome": null,
+      "last_ping_at": null,
+      "signed_out_since": null,
+      "weekly_remaining": null,
+      "weekly_resets_at": null,
+      "window_end_source": null,
+      "window_ends_at": null
+    },
+    "agy_gemini": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": 0.96,
+      "last_attempt_at": "2026-01-15T14:00:00Z",
+      "last_outcome": "ok",
+      "last_ping_at": "2026-01-15T14:00:00Z",
+      "signed_out_since": null,
+      "weekly_remaining": 0.88,
+      "weekly_resets_at": "2026-01-20T00:00:00Z",
+      "window_end_source": "server",
+      "window_ends_at": "2026-01-15T19:00:00Z"
+    },
+    "claude": {
+      "consecutive_failures": 0,
+      "five_hour_remaining": null,
+      "last_attempt_at": "2026-01-15T14:00:00Z",
+      "last_outcome": "ok",
+      "last_ping_at": "2026-01-15T14:00:00Z",
+      "signed_out_since": null,
+      "weekly_remaining": null,
+      "weekly_resets_at": null,
+      "window_end_source": "server",
+      "window_ends_at": "2026-01-15T19:00:00Z"
+    }
+  }
+}

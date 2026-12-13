@@ -13,16 +13,62 @@ sys.path.insert(0, str(_TOOL_ROOT))
 sys.path.insert(0, str(_TOOL_ROOT / "src"))
 
 from _fakes import RunResult, ScriptedRunner  # noqa: E402 - import follows the sys.path bootstrap above
-from usage_window_primer import DEFAULT_MODEL, DEFAULT_PROMPT, Seams  # noqa: E402 - same bootstrap
-from state_store import PrimerConfig, save_config  # noqa: E402 - same bootstrap
+from state_store import (  # noqa: E402 - same bootstrap
+    DEFAULT_MODELS,
+    DEFAULT_PROMPT,
+    EMPTY_TARGET_STATE,
+    TARGET_IDS,
+    PrimerConfig,
+    PrimerState,
+    TargetConfig,
+    TargetState,
+    save_config,
+)
+from usage_window_primer import Seams  # noqa: E402 - same bootstrap
 
 # Four hours before _fakes.RESET_AT, so a ping at this moment reporting that window end
 # reports one a real window can have, and the tick believes it.
 FIXED_NOW = datetime(2026, 1, 1, 14, 0, tzinfo=UTC)
 FAKE_CLAUDE = "/opt/fake/bin/claude"
+FAKE_AGY = "/opt/fake/bin/agy"
 FAKE_PYTHON = "/opt/fake/bin/python3"
 # Owner-only, the mode install gives a state directory it creates.
 PRIVATE_DIR_MODE = 0o700
+
+
+def make_config(
+    *,
+    start: datetime | None = None,
+    poll_minutes: int = 5,
+    enabled: tuple[str, ...] = ("claude",),
+    claude_path: str | None = FAKE_CLAUDE,
+    agy_path: str | None = FAKE_AGY,
+    models: Mapping[str, str] | None = None,
+    prompt: str = DEFAULT_PROMPT,
+    weekly_floors: Mapping[str, float] | None = None,
+) -> PrimerConfig:
+    """Build a v2 `PrimerConfig` with *enabled* targets turned on."""
+    enabled_set = frozenset(enabled)
+    model_map = {**DEFAULT_MODELS, **(models or {})}
+    floor_map = weekly_floors or {}
+    targets: dict[str, TargetConfig] = {}
+    for tid in TARGET_IDS:
+        is_on = tid in enabled_set
+        binary = (claude_path if tid == "claude" else agy_path) if is_on else None
+        targets[tid] = TargetConfig(
+            enabled=is_on,
+            binary_path=binary,
+            model=model_map[tid],
+            prompt=prompt,
+            weekly_floor=floor_map.get(tid, 0.0),
+        )
+    return PrimerConfig(poll_minutes=poll_minutes, start=start, targets=targets)
+
+
+def make_state(**overrides: TargetState) -> PrimerState:
+    """Build a v2 `PrimerState` with *overrides* applied to named targets."""
+    targets = {tid: overrides.get(tid, EMPTY_TARGET_STATE) for tid in TARGET_IDS}
+    return PrimerState(targets=targets)
 
 
 def make_seams(
@@ -31,6 +77,7 @@ def make_seams(
     *,
     now: datetime = FIXED_NOW,
     claude: str | None = FAKE_CLAUDE,
+    agy: str | None = FAKE_AGY,
     platform: str = "darwin",
     environ: Mapping[str, str] | None = None,
     python: str = FAKE_PYTHON,
@@ -46,10 +93,11 @@ def make_seams(
     """
     runner = ScriptedRunner(answers)
     out, err = io.StringIO(), io.StringIO()
+    binaries = {"claude": claude, "agy": agy}
     seams = Seams(
         run=runner,
         now=lambda: now,
-        which=lambda _name: claude,
+        which=lambda name: binaries.get(name),
         home=home,
         environ={"PATH": "/usr/bin", **(environ or {})},
         python=python,
@@ -61,12 +109,26 @@ def make_seams(
     return seams, runner, out, err
 
 
-def install_config(state_dir: Path, *, start: datetime | None = None) -> None:
+def install_config(
+    state_dir: Path,
+    *,
+    start: datetime | None = None,
+    enabled: tuple[str, ...] = ("claude",),
+    claude_path: str | None = FAKE_CLAUDE,
+    agy_path: str | None = FAKE_AGY,
+    weekly_floors: Mapping[str, float] | None = None,
+) -> None:
     """Record the config an install would have, without loading any agent.
 
     A missing state directory is made private, as install makes it, so a tick's
     ownership and mode check passes whatever the umask of the account running the tests.
     """
     state_dir.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
-    config = PrimerConfig(start, DEFAULT_MODEL, DEFAULT_PROMPT, 5, FAKE_CLAUDE)
+    config = make_config(
+        start=start,
+        enabled=enabled,
+        claude_path=claude_path,
+        agy_path=agy_path,
+        weekly_floors=weekly_floors,
+    )
     save_config(state_dir, config)

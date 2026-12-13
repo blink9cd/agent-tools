@@ -18,15 +18,23 @@ sys.path.insert(0, str(_TOOL_ROOT / "src"))
 
 from state_store import (  # noqa: E402 - import follows the sys.path bootstrap above
     CONFIG_FILENAME,
+    DEFAULT_MODELS,
     EMPTY_STATE,
+    EMPTY_TARGET_STATE,
     LOG_FILENAME,
     STATE_FILENAME,
+    TARGET_DISPLAY_NAMES,
+    TARGET_IDS,
     PrimerConfig,
     PrimerState,
     StoreError,
+    TargetConfig,
+    TargetState,
     append_log,
     load_config,
     load_state,
+    parse_config,
+    parse_state,
     save_config,
     save_state,
     to_utc_iso,
@@ -34,9 +42,26 @@ from state_store import (  # noqa: E402 - import follows the sys.path bootstrap 
 )
 
 _START = datetime(2026, 1, 1, 6, 0, tzinfo=UTC)
-_CONFIG = PrimerConfig(
-    _START, "haiku", "Reply with the single word: ok", 5, "/opt/fake/bin/claude"
-)
+_PROMPT = "Reply with the single word: ok"
+
+
+def _v2_config(start: datetime | None = _START, poll_minutes: int = 5) -> PrimerConfig:
+    return PrimerConfig(
+        poll_minutes=poll_minutes,
+        start=start,
+        targets={
+            "claude": TargetConfig(True, "/opt/fake/bin/claude", "haiku", _PROMPT, 0.0),
+            "agy_gemini": TargetConfig(
+                True, "/opt/fake/bin/agy", DEFAULT_MODELS["agy_gemini"], _PROMPT, 0.1
+            ),
+            "agy_3p": TargetConfig(
+                False, None, DEFAULT_MODELS["agy_3p"], _PROMPT, 0.05
+            ),
+        },
+    )
+
+
+_CONFIG = _v2_config()
 # Far deeper than the JSON decoder's C stack-overflow check lets it descend.
 _NESTING_PAST_THE_RECURSION_LIMIT = 200_000
 # A field far longer than any error line should quote, and the most an error about it
@@ -105,54 +130,140 @@ class StateStoreTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_constants_match_v2_target_catalog(self) -> None:
+        self.assertEqual(TARGET_IDS, ("claude", "agy_gemini", "agy_3p"))
+        self.assertEqual(
+            TARGET_DISPLAY_NAMES,
+            {"claude": "Claude CLI", "agy_gemini": "Gemini 5h", "agy_3p": "3P 5h"},
+        )
+        self.assertEqual(
+            DEFAULT_MODELS,
+            {
+                "claude": "haiku",
+                "agy_gemini": "gemini-4-hydrogen-low",
+                "agy_3p": "claude-sonnet-5-5-low",
+            },
+        )
+
     def test_config_round_trips(self) -> None:
         for start in (_START, None):
             with self.subTest(start=start):
-                config = PrimerConfig(start, "haiku", "hi", 15, "/opt/fake/bin/claude")
+                config = _v2_config(start=start, poll_minutes=15)
                 save_config(self.state_dir, config)
+                raw = json.loads(
+                    (self.state_dir / CONFIG_FILENAME).read_text(encoding="utf-8")
+                )
+                self.assertEqual(raw["format"], 2)
                 self.assertEqual(load_config(self.state_dir), config)
+
+    def test_load_v1_config_migrates_to_v2(self) -> None:
+        raw: dict[str, object] = {
+            "start": None,
+            "model": "haiku",
+            "prompt": _PROMPT,
+            "poll_minutes": 5,
+            "claude_path": "/usr/local/bin/claude",
+        }
+        cfg = parse_config(raw)
+        self.assertEqual(cfg.format, 2)
+        self.assertTrue(cfg.targets["claude"].enabled)
+        self.assertEqual(cfg.targets["claude"].binary_path, "/usr/local/bin/claude")
+        self.assertEqual(cfg.targets["claude"].model, "haiku")
+        self.assertEqual(cfg.targets["claude"].weekly_floor, 0.0)
+        self.assertFalse(cfg.targets["agy_gemini"].enabled)
+        self.assertIsNone(cfg.targets["agy_gemini"].binary_path)
+        self.assertFalse(cfg.targets["agy_3p"].enabled)
+        self.assertIsNone(cfg.targets["agy_3p"].binary_path)
+
+    def test_v2_config_fills_omitted_targets_and_weekly_floor_default(self) -> None:
+        raw: dict[str, object] = {
+            "format": 2,
+            "poll_minutes": 10,
+            "start": None,
+            "targets": {
+                "claude": {
+                    "enabled": True,
+                    "binary_path": "/opt/fake/bin/claude",
+                    "model": "haiku",
+                    "prompt": _PROMPT,
+                }
+            },
+        }
+        cfg = parse_config(raw)
+        self.assertEqual(cfg.targets["claude"].weekly_floor, 0.0)
+        self.assertFalse(cfg.targets["agy_gemini"].enabled)
+        self.assertFalse(cfg.targets["agy_3p"].enabled)
 
     def test_missing_config_loads_as_none(self) -> None:
         self.assertIsNone(load_config(self.state_dir))
 
     def test_state_round_trips(self) -> None:
         # The attempt is later than the last success: a failed ping records only the one.
+        claude_state = TargetState(
+            window_ends_at=_START + timedelta(hours=5),
+            window_end_source="server",
+            last_ping_at=_START,
+            last_attempt_at=_START + timedelta(hours=6),
+            last_outcome="failed",
+            consecutive_failures=2,
+            signed_out_since=None,
+            five_hour_remaining=0.45,
+            weekly_remaining=0.2,
+            weekly_resets_at=_START + timedelta(days=3),
+        )
         populated = PrimerState(
-            _START + timedelta(hours=5),
-            "server",
-            _START,
-            "failed",
-            2,
-            _START + timedelta(hours=6),
+            targets={
+                "claude": claude_state,
+                "agy_gemini": EMPTY_TARGET_STATE,
+                "agy_3p": EMPTY_TARGET_STATE,
+            }
         )
         # EMPTY_STATE is what a saved state holds before any ping: every optional null.
         for state in (populated, EMPTY_STATE):
             with self.subTest(state=state):
                 save_state(self.state_dir, state)
+                raw = json.loads(
+                    (self.state_dir / STATE_FILENAME).read_text(encoding="utf-8")
+                )
+                self.assertEqual(raw["format"], 2)
                 self.assertEqual(load_state(self.state_dir), state)
 
     def test_missing_state_loads_as_empty(self) -> None:
         self.assertEqual(load_state(self.state_dir), EMPTY_STATE)
 
-    def test_a_state_file_from_before_last_attempt_at_still_loads(self) -> None:
-        # Exactly the keys the installed agent wrote before last_attempt_at existed: a
-        # tick running the new code must keep reading the file it finds on disk.
+    def test_a_v1_state_file_migrates_to_v2(self) -> None:
+        # Exactly the keys the installed agent wrote before v2 existed: a tick running
+        # the new code must keep reading the file it finds on disk under targets["claude"].
         payload = _valid_state_payload()
         self.assertNotIn("last_attempt_at", payload)
         (self.state_dir / STATE_FILENAME).write_text(
             json.dumps(payload), encoding="utf-8", newline="\n"
         )
+        loaded = load_state(self.state_dir)
+        self.assertEqual(loaded.format, 2)
         self.assertEqual(
-            load_state(self.state_dir),
-            PrimerState(
+            loaded.targets["claude"],
+            TargetState(
                 datetime(2026, 1, 1, 18, 0, tzinfo=UTC),
                 "server",
                 datetime(2026, 1, 1, 13, 0, tzinfo=UTC),
+                None,
                 "ok",
                 0,
                 None,
             ),
         )
+        self.assertEqual(loaded.targets["agy_gemini"], EMPTY_TARGET_STATE)
+        self.assertEqual(loaded.targets["agy_3p"], EMPTY_TARGET_STATE)
+
+    def test_v2_state_fills_omitted_targets(self) -> None:
+        raw: dict[str, object] = {
+            "format": 2,
+            "targets": {"claude": _valid_state_payload()},
+        }
+        parsed = parse_state(raw)
+        self.assertEqual(parsed.targets["agy_gemini"], EMPTY_TARGET_STATE)
+        self.assertEqual(parsed.targets["agy_3p"], EMPTY_TARGET_STATE)
 
     def test_saving_leaves_no_temporary_files(self) -> None:
         save_config(self.state_dir, _CONFIG)
@@ -301,6 +412,58 @@ class StateStoreTest(unittest.TestCase):
                 )
                 with self.assertRaises(StoreError):
                     load_state(self.state_dir)
+
+    def test_malformed_v2_config_and_state_raise_store_error(self) -> None:
+        base_target: dict[str, object] = {
+            "enabled": True,
+            "binary_path": "/opt/fake/bin/claude",
+            "model": "haiku",
+            "prompt": _PROMPT,
+        }
+
+        def v2_cfg(targets: object) -> dict[str, object]:
+            return {"format": 2, "poll_minutes": 5, "targets": targets}
+
+        bad_configs: dict[str, dict[str, object]] = {
+            "unsupported format": {"format": 99, "poll_minutes": 5, "targets": {}},
+            "bool format": {"format": True, "poll_minutes": 5, "targets": {}},
+            "targets not dict": v2_cfg([]),
+            "unknown target": v2_cfg({"other": {}}),
+            "target entry not dict": v2_cfg({"claude": "bad"}),
+            "enabled not bool": v2_cfg({"claude": {**base_target, "enabled": 1}}),
+            "weekly_floor out of range": v2_cfg(
+                {"claude": {**base_target, "weekly_floor": 1.0}}
+            ),
+            "weekly_floor bool": v2_cfg(
+                {"claude": {**base_target, "weekly_floor": True}}
+            ),
+            "binary_path unsafe": v2_cfg(
+                {"claude": {**base_target, "binary_path": f"/opt/{chr(0)}/claude"}}
+            ),
+        }
+        for name, payload in bad_configs.items():
+            with self.subTest(config=name), self.assertRaises(StoreError):
+                parse_config(payload)
+
+        def v2_state(targets: object) -> dict[str, object]:
+            return {"format": 2, "targets": targets}
+
+        bad_states: dict[str, dict[str, object]] = {
+            "unsupported format": {"format": 3, "targets": {}},
+            "bool format": {"format": True, "targets": {}},
+            "targets not dict": v2_state([]),
+            "unknown target": v2_state({"other": {}}),
+            "target entry not dict": v2_state({"claude": 1}),
+            "five_hour_remaining bool": v2_state(
+                {"claude": {**_valid_state_payload(), "five_hour_remaining": True}}
+            ),
+            "weekly_remaining nan": v2_state(
+                {"claude": {**_valid_state_payload(), "weekly_remaining": float("nan")}}
+            ),
+        }
+        for name, payload in bad_states.items():
+            with self.subTest(state=name), self.assertRaises(StoreError):
+                parse_state(payload)
 
     def test_a_corrupt_file_is_left_untouched(self) -> None:
         path = self.state_dir / STATE_FILENAME

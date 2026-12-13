@@ -1,10 +1,7 @@
-"""Keep a Claude subscription usage window running while this machine is unattended.
+"""Keep Claude and Antigravity subscription usage windows running while unattended.
 
-The CLI entry point. ``--mode install`` records the settings and schedules a job (a
-launchd user agent on macOS) that runs ``--mode tick`` on every poll slot, at wake and at
-login. A tick pings only once the recorded window end has passed, then records the end
-the server reported. ``--mode status`` prints what is recorded; ``--mode uninstall``
-removes the job and keeps the state directory. usage_window_primer.md holds the full contract.
+CLI entry point: install, set-target, tick, status, render-status, uninstall.
+See usage_window_primer.md for the full contract.
 """
 
 from __future__ import annotations
@@ -37,51 +34,44 @@ import stdio_utf8
 # through this primary script, so the insert targets this file's own directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from failure_alert import alert_for, is_failing, send_alert
+from failure_alert import is_failing
 from headless_streams import missing_streams_opened
-from install_checks import batch_shim_problem, locate_claude, validate_last_run
-from install_checks import validate_model, validate_prompt
-from ping_output import OUTCOME_FAILED, PingOutcome, parse_ping_output
-from ping_runner import run_ping
+from ping_output import OUTCOME_SIGNED_OUT
 from process_run import Runner, run_process
 from scheduler import AgentError, InstallRequest, SchedulerBackend
-from scheduler import default_state_dir, select_backend, validate_poll_minutes
+from scheduler import default_state_dir, select_backend
 from state_dir_guard import DefaultStateDir, effective_uid, ensure_private_dir
 from state_dir_guard import state_dir_problem, state_dir_text_problem
 from state_store import (
     CONFIG_FILENAME,
+    DEFAULT_PROMPT,
+    TARGET_IDS,
     PrimerConfig,
     PrimerState,
     StoreError,
-    append_log,
     load_config,
     load_state,
     save_config,
     save_state,
-    to_utc_iso,
 )
-from status_view import status_rows
-from window_rules import (
-    TickAction,
-    apply_outcome,
-    decide_tick,
-    parse_user_datetime,
-    record_manual_last_run,
-    trusted_window_end,
+from status_html import write_status_html
+from status_view import LOG_DETAIL_MAX_CHARS as LOG_DETAIL_MAX_CHARS
+from status_view import format_status
+from target_config_ops import (
+    apply_set_target,
+    build_installed_config,
+    read_ping_output_file,
+    refuse_invalid_targets,
+    validate_install_settings,
 )
+from tick_runner import TickContext, run_targets_tick
+from window_rules import OUTCOME_WEEKLY_GUARDED, record_manual_last_run
 
-DEFAULT_MODEL = "haiku"
-DEFAULT_PROMPT = "Reply with the single word: ok"
 DEFAULT_POLL_MINUTES = 5
-# Spaces between the longest status label and the column every value starts in.
-STATUS_LABEL_GAP = 2
-# The longest detail one log line carries. A failed result's error message arrives from the
-# CLI's stream uncapped, and the log must stay one bounded line per ping attempt.
-LOG_DETAIL_MAX_CHARS = 300
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
-MODES = ("install", "uninstall", "tick", "status")
+MODES = ("install", "uninstall", "tick", "status", "render-status", "set-target")
 # Whether the host running this process is a POSIX one. The state-dir guard reads the
 # real filesystem, so it follows this, never the platform seam, which tests fake.
 POSIX_HOST = os.name == "posix"
@@ -117,11 +107,7 @@ class Seams:
 
 @dataclass(frozen=True)
 class BoundSeams(Seams):
-    """The seams every handler takes: main has given each stream somewhere to go.
-
-    Concrete streams, so the type checker refuses a handler that could print to None,
-    which ``print`` would silently send to the real stdout instead.
-    """
+    """Seams with concrete streams so handlers cannot print to None."""
 
     out: TextIO = field(kw_only=True)
     err: TextIO = field(kw_only=True)
@@ -137,52 +123,78 @@ def build_parser(default_dir: Path) -> argparse.ArgumentParser:
     """The argument parser; *default_dir* is the state directory when none is given."""
     parser = argparse.ArgumentParser(
         description=(
-            "Keep a Claude subscription usage window running while this machine is "
-            "unattended."
+            "Keep Claude and Antigravity subscription usage windows running while this "
+            "machine is unattended."
         ),
-        # The shared formatter, not the stock one: below 3.13 the stock one stamps
-        # "(default: None)" on the required --mode, and the floor is 3.12. This variant
-        # also hides the note on an option left unset, whose None no one can type.
+        # Shared formatter: hides "(default: None)" on required and unset options (3.12 floor).
         formatter_class=help_formatter.UnsetHidingFormatter,
         epilog=(
             "Prerequisites: macOS (a launchd user agent) or Windows (a Task "
-            "Scheduler task), and the claude CLI on PATH and signed in to a "
-            "subscription when --mode install runs.\n\n"
-            "Run order: --mode install once, and again to change a setting; the "
-            "scheduler then runs --mode tick by itself; --mode status any time; "
+            "Scheduler task), and each enabled target's CLI (claude or agy) on PATH "
+            "and signed in when --mode install or --mode set-target runs.\n\n"
+            "Run order: --mode install once, and again to change schedule settings; "
+            "--mode set-target to toggle targets without reloading the scheduler; "
+            "the scheduler runs --mode tick by itself; --mode status any time; "
             "--mode uninstall to stop.\n\n"
             "Exit codes: 0 success; 1 a ping failed, the scheduler did not confirm "
-            "the job, or --mode status found a failure streak; 2 bad arguments, no "
-            "install, or an unreadable config or state file."
+            "the job, or --mode status found a failure streak or signed-out target; "
+            "2 bad arguments, no install, or an unreadable config or state file."
         ),
     )
     parser.add_argument("--mode", required=True, choices=MODES, help="What to do.")
     parser.add_argument(
         "--state-dir",
         type=Path,
-        # A marker, not the Path itself, so a mode can tell an omitted option apart.
         default=DefaultStateDir(default_dir),
         help="Directory holding config.json, state.json and the log.",
     )
     parser.add_argument(
+        "--enable",
+        action="append",
+        choices=TARGET_IDS,
+        default=None,
+        help="install only: target to enable; repeatable, claude when omitted.",
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        choices=TARGET_IDS,
+        default=None,
+        help="tick / set-target: target ID (repeatable for tick; once for set-target).",
+    )
+    parser.add_argument(
+        "--state",
+        choices=("on", "off"),
+        default=None,
+        help="set-target only: enable (on) or disable (off) --target.",
+    )
+    parser.add_argument(
         "--start",
         default=None,
-        help="install only: no ping before this ISO 8601 moment (local time without "
-        "an offset).",
+        help="install only: no ping before this ISO 8601 moment (local if naive).",
     )
     parser.add_argument(
         "--last-run",
         default=None,
-        help="install only: an ISO 8601 moment a ping is known to have happened; the "
-        "window end becomes it plus 5 hours until a real ping reports the true end.",
+        help="install only: ISO 8601 moment a ping already happened; window end "
+        "becomes it plus 5 hours until a real ping reports the true end.",
     )
     parser.add_argument(
-        "--model", default=DEFAULT_MODEL, help="install only: the model the ping uses."
+        "--model",
+        default=None,
+        help="install / set-target: model override; omitted uses each target's built-in model.",
     )
     parser.add_argument(
         "--prompt",
         default=DEFAULT_PROMPT,
         help="install only: the text the ping sends.",
+    )
+    parser.add_argument(
+        "--weekly-floor",
+        type=float,
+        default=None,
+        help="install / set-target: skip priming when weekly quota remaining is at or "
+        "below this fraction in [0.0, 1.0).",
     )
     parser.add_argument(
         "--poll-minutes",
@@ -219,170 +231,12 @@ def _load_installed(
     return config, state
 
 
-def format_log_line(moment: datetime, outcome: PingOutcome) -> str:
-    """One log line: when, which outcome, the window end it reported, and why.
-
-    Every character that is not printable becomes a space, and the detail's whitespace
-    then collapses to single spaces. A failed ping's detail can carry
-    the result event's message, the CLI's stderr, a timeout note naming the last event
-    the ping wrote, or several of these. The message and stderr are the CLI's own text
-    and can span lines, while the log holds one line per ping attempt: its cap trims by
-    line, so a split entry could lose its first half, and a terminal escape in that text
-    would act on the terminal of whoever reads the log there. The collapsed detail is
-    then cut to `LOG_DETAIL_MAX_CHARS`, so the line stays bounded whatever the CLI sent.
-    """
-    ends = to_utc_iso(outcome.resets_at) or "none"
-    printable = "".join(c if c.isprintable() else " " for c in outcome.detail)
-    detail = " ".join(printable.split())[:LOG_DETAIL_MAX_CHARS]
-    return f"{to_utc_iso(moment)} {outcome.kind} window_ends_at={ends} {detail}"
-
-
-def _read_ping_output_file(path: Path, err: TextIO) -> str | None:
-    """The recorded ping output in *path*, or None after reporting why it is unreadable."""
-    try:
-        # Decoded with replacement, as run_process decodes a live ping, so a recording
-        # classifies exactly as the output it stands in for would.
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        # The OSError text already ends with the path, so it is not repeated here.
-        print(f"ERROR: --ping-output-file cannot be read: {exc}", file=err)
-        return None
-
-
-def _ping(
-    config: PrimerConfig, state_dir: Path, recorded: str | None, seams: Seams
-) -> PingOutcome:
-    """The real ping's outcome, or the recorded output's when one was given."""
-    if recorded is None:
-        return run_ping(config, state_dir, runner=seams.run, base_env=seams.environ)
-    return parse_ping_output(recorded)
-
-
-def _alert_on_streak(
-    before: PrimerState,
-    after: PrimerState,
-    outcome: PingOutcome,
-    seams: BoundSeams,
-) -> None:
-    """Notify when this tick started or ended a failure streak; report a refused one.
-
-    The warning goes to stderr, which launchd writes to launchd.err.log (task.err.log
-    with no console, where win32's "not supported" warning lands). It never changes the
-    tick's exit code: a machine with no notification route must still keep its window.
-    """
-    alert = alert_for(
-        before.consecutive_failures, after.consecutive_failures, outcome.detail
-    )
-    if alert is None:
-        return
-    problem = send_alert(seams.run, alert, platform=seams.platform)
-    if problem is not None:
-        print(
-            f"WARNING: could not show the alert notification: {problem}", file=seams.err
-        )
-
-
 def _refuse_unsafe_state_dir(state_dir: Path, seams: BoundSeams) -> bool:
     """Whether *state_dir* is unsafe to run from (`state_dir_guard`), after reporting why."""
     problem = state_dir_problem(state_dir, posix=POSIX_HOST, euid=seams.euid)
     if problem is not None:
         print(f"ERROR: {problem}", file=seams.err)
     return problem is not None
-
-
-def _refuse_recorded_shim(config: PrimerConfig, seams: BoundSeams) -> bool:
-    """Whether the recorded claude is a batch shim (`batch_shim_problem`), after saying so.
-
-    Install refuses one, but a config.json recorded before it did may still name one,
-    and every tick would then run it through cmd.exe.
-    """
-    problem = batch_shim_problem(config.claude_path, seams.platform)
-    if problem is not None:
-        print(f"ERROR: recorded in {CONFIG_FILENAME}: {problem}", file=seams.err)
-    return problem is not None
-
-
-def run_tick(args: argparse.Namespace, seams: BoundSeams) -> int:
-    """One scheduled tick: ping once the recorded window has ended, then record it."""
-    state_dir: Path = args.state_dir
-    if args.ping_output_file is not None and not args.state_dir_given:
-        # A hand verification must never classify its recording into the live record.
-        print("ERROR: --ping-output-file needs an explicit --state-dir", file=seams.err)
-        return EXIT_USAGE
-    if _refuse_unsafe_state_dir(state_dir, seams):
-        return EXIT_USAGE
-    loaded = _load_installed(state_dir, seams.err)
-    if loaded is None:
-        return EXIT_USAGE
-    config, state = loaded
-    if _refuse_recorded_shim(config, seams):
-        return EXIT_USAGE
-    recorded: str | None = None
-    if args.ping_output_file is not None:
-        # Read while validating, before any decision: a file that cannot be read is a
-        # bad argument (exit 2), never a failed ping (exit 1).
-        recorded = _read_ping_output_file(args.ping_output_file, seams.err)
-        if recorded is None:
-            return EXIT_USAGE
-    now = seams.now()
-    if decide_tick(now, config.start, state.window_ends_at) is not TickAction.PING:
-        return EXIT_OK
-    outcome = trusted_window_end(_ping(config, state_dir, recorded, seams), now)
-    new_state = apply_outcome(state, outcome, now)
-    save_state(state_dir, new_state)
-    append_log(state_dir, format_log_line(now, outcome))
-    # Last, after the record: a notification that hangs to its timeout or fails must
-    # never cost the state or the log line.
-    _alert_on_streak(state, new_state, outcome, seams)
-    if outcome.kind == OUTCOME_FAILED:
-        return EXIT_FAILED
-    return EXIT_OK
-
-
-def run_status(args: argparse.Namespace, seams: BoundSeams) -> int:
-    """Print what is configured and recorded, and whether the scheduler has the job.
-
-    Exits 1 while a failure streak lasts, so a person or a monitor asking whether the
-    job works gets the answer from the exit code, not only from reading the rows.
-    """
-    loaded = _load_installed(args.state_dir, seams.err)
-    if loaded is None:
-        return EXIT_USAGE
-    config, state = loaded
-    backend = _backend(seams)
-    job = (backend.label, backend.describe_state())
-    rows = status_rows(config, state, seams.now(), job)
-    width = max(len(label) for label, _value in rows) + STATUS_LABEL_GAP
-    for label, value in rows:
-        print(f"{label:<{width}}{value}", file=seams.out)
-    if is_failing(state.consecutive_failures):
-        return EXIT_FAILED
-    return EXIT_OK
-
-
-def _optional_moment(text: str | None) -> datetime | None:
-    """An operator-typed moment as UTC, or None; ValueError when it is not ISO 8601."""
-    if text is None:
-        return None
-    return parse_user_datetime(text)
-
-
-def _validate_install(
-    args: argparse.Namespace, seams: BoundSeams
-) -> tuple[datetime | None, datetime | None, str] | None:
-    """(start, last run, claude path) when the settings are usable; None after reporting."""
-    try:
-        validate_poll_minutes(args.poll_minutes)
-        start = _optional_moment(args.start)
-        last_run = _optional_moment(args.last_run)
-        validate_last_run(last_run, seams.now())
-        validate_prompt(args.prompt)
-        validate_model(args.model)
-        # Absolute; refused when unreadable, a Store alias or a batch shim (install_checks).
-        return start, last_run, locate_claude(seams.which, platform=seams.platform)
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=seams.err)
-        return None
 
 
 def _backend(seams: Seams) -> SchedulerBackend:
@@ -395,13 +249,141 @@ def _backend(seams: Seams) -> SchedulerBackend:
     )
 
 
+def run_tick(args: argparse.Namespace, seams: BoundSeams) -> int:
+    """One scheduled tick: prime every selected enabled target whose window has ended."""
+    state_dir: Path = args.state_dir
+    if args.ping_output_file is not None and not args.state_dir_given:
+        print("ERROR: --ping-output-file needs an explicit --state-dir", file=seams.err)
+        return EXIT_USAGE
+    if _refuse_unsafe_state_dir(state_dir, seams):
+        return EXIT_USAGE
+    loaded = _load_installed(state_dir, seams.err)
+    if loaded is None:
+        return EXIT_USAGE
+    config, state = loaded
+    selected = (
+        tuple(tid for tid in TARGET_IDS if tid in args.target)
+        if args.target
+        else TARGET_IDS
+    )
+    if refuse_invalid_targets(config, selected, platform=seams.platform, err=seams.err):
+        return EXIT_USAGE
+    recorded: str | None = None
+    if args.ping_output_file is not None:
+        recorded = read_ping_output_file(args.ping_output_file, seams.err)
+        if recorded is None:
+            return EXIT_USAGE
+    ctx = TickContext(
+        state_dir,
+        seams.now(),
+        seams.run,
+        seams.environ,
+        seams.platform,
+        seams.err,
+        recorded,
+    )
+    return EXIT_FAILED if run_targets_tick(config, state, selected, ctx) else EXIT_OK
+
+
+def run_status(args: argparse.Namespace, seams: BoundSeams) -> int:
+    """Print what is configured and recorded, and whether the scheduler has the job."""
+    if _refuse_unsafe_state_dir(args.state_dir, seams):
+        return EXIT_USAGE
+    loaded = _load_installed(args.state_dir, seams.err)
+    if loaded is None:
+        return EXIT_USAGE
+    config, state = loaded
+    backend = _backend(seams)
+    job = (backend.label, backend.describe_state())
+    text = format_status(
+        config, state, now=seams.now(), state_dir=args.state_dir, job=job
+    )
+    print(text, end="", file=seams.out)
+    unhealthy = any(
+        config.targets[tid].enabled
+        and (
+            state.targets[tid].last_outcome == OUTCOME_SIGNED_OUT
+            or (
+                state.targets[tid].last_outcome != OUTCOME_WEEKLY_GUARDED
+                and is_failing(state.targets[tid].consecutive_failures)
+            )
+        )
+        for tid in TARGET_IDS
+    )
+    return EXIT_FAILED if unhealthy else EXIT_OK
+
+
+def run_render_status(args: argparse.Namespace, seams: BoundSeams) -> int:
+    """Regenerate ``status.html`` in the state directory without pinging."""
+    state_dir: Path = args.state_dir
+    if _refuse_unsafe_state_dir(state_dir, seams):
+        return EXIT_USAGE
+    try:
+        config = load_config(state_dir)
+        state = load_state(state_dir)
+    except StoreError as exc:
+        print(f"ERROR: {exc}", file=seams.err)
+        return EXIT_USAGE
+    written = write_status_html(state_dir, config, state, now=seams.now())
+    print(written, file=seams.out)
+    return EXIT_OK
+
+
+def run_set_target(args: argparse.Namespace, seams: BoundSeams) -> int:
+    """Toggle one target on/off in ``config.json`` and re-render ``status.html``."""
+    if not args.target or len(args.target) != 1:
+        print("ERROR: --mode set-target requires exactly one --target", file=seams.err)
+        return EXIT_USAGE
+    if args.state is None:
+        print("ERROR: --mode set-target requires --state on|off", file=seams.err)
+        return EXIT_USAGE
+    state_dir: Path = args.state_dir
+    if _refuse_unsafe_state_dir(state_dir, seams):
+        return EXIT_USAGE
+    loaded = _load_installed(state_dir, seams.err)
+    if loaded is None:
+        return EXIT_USAGE
+    config, state = loaded
+    tid = args.target[0]
+    new_config = apply_set_target(
+        config,
+        target_id=tid,
+        turning_on=(args.state == "on"),
+        model=args.model,
+        weekly_floor=args.weekly_floor,
+        which=seams.which,
+        platform=seams.platform,
+        err=seams.err,
+    )
+    if new_config is None:
+        return EXIT_USAGE
+    save_config(state_dir, new_config)
+    write_status_html(state_dir, new_config, state, now=seams.now())
+    print(f"Updated target {tid}: state={args.state}", file=seams.out)
+    return EXIT_OK
+
+
 def run_install(args: argparse.Namespace, seams: BoundSeams) -> int:
     """Validate the settings, record them, then schedule the job and confirm it."""
-    validated = _validate_install(args, seams)
+    validated = validate_install_settings(
+        poll_minutes=args.poll_minutes,
+        start_text=args.start,
+        last_run_text=args.last_run,
+        prompt=args.prompt,
+        model=args.model,
+        weekly_floor=args.weekly_floor,
+        enable=args.enable,
+        now=seams.now(),
+        which=seams.which,
+        platform=seams.platform,
+        err=seams.err,
+    )
     if validated is None:
         return EXIT_USAGE
-    start, last_run, claude_path = validated
+    start, last_run, enabled, floor, binaries = validated
     state_dir: Path = args.state_dir
+    if _refuse_unsafe_state_dir(state_dir, seams):
+        return EXIT_USAGE
     try:
         state = load_state(state_dir)
     except StoreError as exc:
@@ -411,24 +393,38 @@ def run_install(args: argparse.Namespace, seams: BoundSeams) -> int:
     if created is not None:
         print(f"ERROR: {created}", file=seams.err)
         return EXIT_USAGE
-    if _refuse_unsafe_state_dir(state_dir, seams):
-        return EXIT_USAGE
-    config = PrimerConfig(
-        start, args.model, args.prompt, args.poll_minutes, claude_path
+    config = build_installed_config(
+        poll_minutes=args.poll_minutes,
+        start=start,
+        enabled=enabled,
+        binaries=binaries,
+        model=args.model,
+        prompt=args.prompt,
+        weekly_floor=floor,
     )
     # Recorded before the job is scheduled: launchd's RunAtLoad fires a tick at
-    # bootstrap, and that tick reads config.json and state.json. Do not reorder this to
-    # record after the scheduler confirms the job, or that first tick would find no install.
+    # bootstrap, and that tick reads config.json and state.json.
     save_config(state_dir, config)
+    effective_state = state
     if last_run is not None:
-        save_state(state_dir, record_manual_last_run(state, last_run))
+        effective_state = PrimerState(
+            targets={
+                tid: record_manual_last_run(tstate, last_run)
+                if tid in enabled
+                else tstate
+                for tid, tstate in state.targets.items()
+            }
+        )
+        save_state(state_dir, effective_state)
     backend = _backend(seams)
-    request = InstallRequest(seams.python, seams.script, state_dir, args.poll_minutes)
     try:
-        backend.install(request)
+        backend.install(
+            InstallRequest(seams.python, seams.script, state_dir, args.poll_minutes)
+        )
     except AgentError as exc:
         print(f"ERROR: {exc}", file=seams.err)
         return EXIT_FAILED
+    write_status_html(state_dir, config, effective_state, now=seams.now())
     print(
         f"Installed the {backend.label}: a tick every {args.poll_minutes} min, at wake "
         f"and at login; state in {state_dir}",
@@ -457,13 +453,19 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace, BoundSeams], int]] = {
     "uninstall": run_uninstall,
     "tick": run_tick,
     "status": run_status,
+    "render-status": run_render_status,
+    "set-target": run_set_target,
 }
+
+
+def _resolve_state_dir(chosen: Path) -> Path:
+    """Resolve *chosen*'s parent without following a symlink at *chosen* itself."""
+    expanded = chosen.expanduser()
+    return expanded.parent.resolve() / expanded.name
 
 
 def main(argv: list[str] | None = None, *, seams: Seams | None = None) -> int:
     """Parse the arguments and run the chosen mode. Returns the exit code."""
-    # First statement: launchd writes this output to a file, where a locale-derived
-    # encoding could fail on a non-ASCII path or error message.
     stdio_utf8.force_utf8_streams(sys.stdout, sys.stderr)
     if seams is None:
         seams = Seams()
@@ -475,11 +477,7 @@ def main(argv: list[str] | None = None, *, seams: Seams | None = None) -> int:
     problem = state_dir_text_problem(str(chosen))
     if problem is not None:
         parser.error(problem)
-    # Resolved once, here: the job the scheduler runs must name an absolute directory,
-    # and every mode must agree on which directory a relative --state-dir meant.
-    args.state_dir = chosen.expanduser().resolve()
-    # With no console (pythonw.exe) the streams are None, and every ERROR line would be
-    # lost: each missing one becomes a log file in the state directory instead.
+    args.state_dir = _resolve_state_dir(chosen)
     with missing_streams_opened(seams.out, seams.err, args.state_dir) as (out, err):
         return _HANDLERS[args.mode](args, bind_streams(seams, out, err))
 

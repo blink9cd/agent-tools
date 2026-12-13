@@ -24,10 +24,12 @@ from ping_output import (  # noqa: E402 - import follows the sys.path bootstrap 
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_OK,
+    OUTCOME_SIGNED_OUT,
     describe_last_event,
+    parse_auth_status_logged_in,
     parse_ping_output,
 )
-from state_store import EMPTY_STATE  # noqa: E402 - same bootstrap
+from state_store import EMPTY_TARGET_STATE  # noqa: E402 - same bootstrap
 from window_rules import apply_outcome, trusted_window_end  # noqa: E402 - same bootstrap
 
 # The determinism convention: a profile registered at import, never
@@ -53,19 +55,29 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_process_run.py": 15,
     "test_ping_output.py": 27,
     "test_state_store.py": 17,
+    "test_state_store_bounds.py": 6,
     "test_window_rules.py": 15,
     "test_ping_runner.py": 19,
     "test_launch_agent.py": 22,
     "test_usage_window_primer_tick.py": 23,
+    "test_usage_window_primer_multitarget_tick.py": 8,
     "test_usage_window_primer_status.py": 14,
     "test_usage_window_primer_install.py": 20,
+    "test_usage_window_primer_set_target.py": 5,
+    "test_usage_window_primer_render_status.py": 5,
     "test_usage_window_primer_help.py": 2,
+    "test_agy_output.py": 15,
+    "test_agy_runner.py": 5,
+    "test_status_view.py": 10,
     "test_scheduler.py": 13,
     "test_task_agent.py": 31,
     "test_headless_streams.py": 5,
     "test_install_checks.py": 18,
     "test_state_dir_guard.py": 18,
     "test_samples.py": 2,
+    "test_status_html.py": 13,
+    "test_status_mark.py": 2,
+    "test_signed_out_pause.py": 16,
     "test_usage_window_primer_env_declared.py": 3,
     "test_bootstrap_bound.py": 1,
     # Counted in full even where the argv route test is skipped, like the live tests below.
@@ -73,6 +85,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     # Counted in full even where the contract test is skipped, like the live ping below.
     "test_launchctl_contract.py": 5,
     # Always 1: the live class is loaded (and counted) even when it is later skipped.
+    "test_live_agy.py": 1,
     "test_live_ping.py": 1,
     "test_live_notify.py": 1,
     "test_task_scheduler_live.py": 1,
@@ -262,9 +275,23 @@ class ParsePingOutputPropertyTest(unittest.TestCase):
     @example(_LIMITED_STREAM)
     def test_fuzz_parse_ping_output(self, text: str) -> None:
         outcome = parse_ping_output(text)
-        self.assertIn(outcome.kind, (OUTCOME_OK, OUTCOME_LIMITED, OUTCOME_FAILED))
+        self.assertIn(
+            outcome.kind,
+            (OUTCOME_OK, OUTCOME_LIMITED, OUTCOME_FAILED, OUTCOME_SIGNED_OUT),
+        )
         if outcome.kind == OUTCOME_LIMITED:
             self.assertIsNotNone(outcome.resets_at)
+
+
+class ParseAuthStatusPropertyTest(unittest.TestCase):
+    """The never-raises contract over arbitrary text and JSON shapes for auth status."""
+
+    @given(st.text(max_size=200) | _JSON_VALUES.map(json.dumps))
+    @example('{"loggedIn": true}')
+    @example('{"loggedIn": false}')
+    def test_fuzz_parse_auth_status_logged_in(self, text: str) -> None:
+        result = parse_auth_status_logged_in(text)
+        self.assertIn(result, (True, False, None))
 
 
 class DescribeLastEventPropertyTest(unittest.TestCase):
@@ -286,8 +313,8 @@ class TrustedWindowEndPropertyTest(unittest.TestCase):
     @example(_FAR_FUTURE_STREAM, _FAR_FUTURE_PINGED_AT)
     def test_fuzz_trusted_window_end(self, text: str, pinged_at: datetime) -> None:
         outcome = trusted_window_end(parse_ping_output(text), pinged_at)
-        state = apply_outcome(EMPTY_STATE, outcome, pinged_at)
-        if outcome.kind == OUTCOME_FAILED:
+        state = apply_outcome(EMPTY_TARGET_STATE, outcome, pinged_at)
+        if outcome.kind in (OUTCOME_FAILED, OUTCOME_SIGNED_OUT):
             self.assertIsNone(state.window_ends_at)
             return
         assert state.window_ends_at is not None

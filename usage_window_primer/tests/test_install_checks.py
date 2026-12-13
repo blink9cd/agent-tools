@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
@@ -20,9 +21,12 @@ sys.path.insert(0, str(_TOOL_ROOT / "src"))
 from install_checks import (  # noqa: E402 - import follows the sys.path bootstrap above
     CLAUDE_EXECUTABLE,
     locate_claude,
+    locate_cli,
     store_alias_problem,
+    validate_last_run,
     validate_model,
     validate_prompt,
+    validate_weekly_floor,
 )
 
 _ALIAS = "C:\\fake\\AppData\\Local\\Microsoft\\WindowsApps\\claude.exe"
@@ -89,6 +93,20 @@ class ModelTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "--model holds a control"),
             ):
                 validate_model(f"haiku{character}[2J")
+
+    def test_an_empty_or_option_like_model_is_refused(self) -> None:
+        for model in ("", "   ", "\t"):
+            with (
+                self.subTest(model=model),
+                self.assertRaisesRegex(ValueError, "--model must not be empty"),
+            ):
+                validate_model(model)
+        for model in ("-", "--version", "-p"):
+            with (
+                self.subTest(model=model),
+                self.assertRaisesRegex(ValueError, "--model must not start with '-'"),
+            ):
+                validate_model(model)
 
 
 class StoreAliasTest(unittest.TestCase):
@@ -193,6 +211,51 @@ class LocateClaudeTest(unittest.TestCase):
         self.assertEqual(
             locate_claude(lambda _name: str(exe), platform="win32"), str(exe)
         )
+
+    def test_locate_cli_finds_named_binary_via_env_path(self) -> None:
+        agy = self._file("bin/agy", b"#!/bin/sh\n")
+        agy.chmod(0o755)
+        located = locate_cli("agy", env={"PATH": str(agy.parent)})
+        self.assertIsInstance(located, Path)
+        self.assertEqual(located, agy)
+
+    def test_locate_cli_rejects_missing_binary_with_empty_env_path(self) -> None:
+        with self.assertRaisesRegex(ValueError, "agy is not on PATH"):
+            locate_cli("agy", env={})
+
+    def test_locate_cli_rejects_batch_shim_naming_the_binary(self) -> None:
+        shim = self._file("npm/agy.cmd", b"@echo off\r\n")
+        with self.assertRaisesRegex(ValueError, "agy.exe"):
+            locate_cli("agy", which=lambda _name: str(shim), platform="win32")
+
+
+class LastRunTest(unittest.TestCase):
+    """A last-run moment in the past or at now passes; one in the future is refused."""
+
+    def test_past_or_absent_last_run_passes(self) -> None:
+        now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        validate_last_run(None, now)
+        validate_last_run(now, now)
+        validate_last_run(now - timedelta(minutes=5), now)
+
+    def test_future_last_run_is_refused(self) -> None:
+        now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        with self.assertRaisesRegex(ValueError, "in the future"):
+            validate_last_run(now + timedelta(seconds=1), now)
+
+
+class WeeklyFloorTest(unittest.TestCase):
+    """Weekly guard floor validation: finite float in [0.0, 1.0)."""
+
+    def test_valid_weekly_floors_pass(self) -> None:
+        for value, expected in ((0.0, 0.0), (0, 0.0), (0.05, 0.05), (0.99, 0.99)):
+            with self.subTest(value=value):
+                self.assertEqual(validate_weekly_floor(value), expected)
+
+    def test_invalid_weekly_floors_are_refused(self) -> None:
+        for value in (-0.01, 1.0, 1.5, float("nan"), float("inf"), float("-inf"), True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_weekly_floor(value)
 
 
 if __name__ == "__main__":

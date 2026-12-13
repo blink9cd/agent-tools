@@ -6,9 +6,9 @@ requires = ["setuptools>=77,<85"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "claude-tools"
-version = "0.4.0"
-description = "Tools for working with Claude Code: a usage window primer and a desktop Remote Control session reviver"
+name = "agent-tools"
+version = "0.6.0"
+description = "Local tools for Claude and Antigravity: multi-agent usage window primer, macOS menu-bar tray, and desktop Remote Control session reviver"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 # The oldest interpreter the suites have been run on. The ruff and mypy targets below
@@ -71,6 +71,42 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen",
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
   "$MYPY_CONFIG_FILE_DIR/live_pid_guard",
+  "$MYPY_CONFIG_FILE_DIR/status_page_kit",
+  "$MYPY_CONFIG_FILE_DIR/status_page_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/atomic_write",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
+  "$MYPY_CONFIG_FILE_DIR/signed_app",
+  "$MYPY_CONFIG_FILE_DIR/signed_app/src",
+  "$MYPY_CONFIG_FILE_DIR/signed_app/tests",
+  "$MYPY_CONFIG_FILE_DIR/swift_gate",
+  "$MYPY_CONFIG_FILE_DIR/swift_gate/src",
+  "$MYPY_CONFIG_FILE_DIR/pyproject_config",
+  "$MYPY_CONFIG_FILE_DIR/venv_prune",
+  "$MYPY_CONFIG_FILE_DIR/nested_checkout",
+  "$MYPY_CONFIG_FILE_DIR/tool_subdirs",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/usage_window_primer_menubar",
+  "$MYPY_CONFIG_FILE_DIR/usage_window_primer_menubar/src",
+  "$MYPY_CONFIG_FILE_DIR/usage_window_primer_menubar/tests",
+]
+
+# usage_window_primer_menubar's Swift package and menubar_kit's are gated by swift_gate,
+# which ships here: run `python swift_gate/swift_gate.py --path usage_window_primer_menubar/app`
+# and `--path menubar_kit/swift` on macOS. It reads this table from the nearest pyproject.toml.
+[tool.swift_gate]
+# The one macOS deployment floor both packages declare, exactly.
+macos_floor = "14"
+# The real-host seams: the tray's live layer (processes, the file watch, SwiftUI, and
+# AppKit), its executable, and the kit's views layer. They hold no logic a unit test could
+# reach, and their smoke test targets prove the live seams instead, so they stay out of the
+# region-coverage bar. Relative to this file's directory.
+exclude = [
+  "usage_window_primer_menubar/app/Sources/PrimerLive",
+  "usage_window_primer_menubar/app/Sources/usage-window-primer-menubar",
+  "menubar_kit/swift/Sources/MenubarKitViews",
 ]
 
 [tool.coverage.run]
@@ -98,9 +134,10 @@ exclude_also = [
 [tool.gate_cache]
 # Kept for the test named at the end of this comment, which reads it; no tool here caches
 # test results. It lists every variable that changes which tests run, which any runner
-# that caches results must key on. USAGE_WINDOW_PRIMER_LIVE_PING,
-# USAGE_WINDOW_PRIMER_LIVE_NOTIFY, and USAGE_WINDOW_PRIMER_LIVE_TASK each opt in to one
-# live test (a real ping, a real notification, a real Windows scheduled task);
+# that caches results must key on. USAGE_WINDOW_PRIMER_LIVE_AGY,
+# USAGE_WINDOW_PRIMER_LIVE_PING, USAGE_WINDOW_PRIMER_LIVE_NOTIFY, and
+# USAGE_WINDOW_PRIMER_LIVE_TASK each opt in to one live test suite (live Antigravity CLI,
+# a real Claude ping, a real notification, a real Windows scheduled task);
 # USAGE_WINDOW_PRIMER_OFFLINE skips the test classes that run the real osascript or
 # launchctl. LOCALAPPDATA, SYSTEMROOT, USERDOMAIN, and USERNAME are no test switches: the
 # Windows backend reads them, every test injects its own environment, and they are listed
@@ -109,6 +146,7 @@ exclude_also = [
 # and the usage window primer's environment reads, by literal or module-level constant,
 # differ.
 env = [
+  "USAGE_WINDOW_PRIMER_LIVE_AGY",
   "USAGE_WINDOW_PRIMER_LIVE_NOTIFY",
   "USAGE_WINDOW_PRIMER_LIVE_PING",
   "USAGE_WINDOW_PRIMER_LIVE_TASK",
@@ -118,3 +156,4 @@ env = [
   "USERDOMAIN",
   "USERNAME",
 ]
+tools = ["agy", "claude", "launchctl", "osacompile", "osascript"]

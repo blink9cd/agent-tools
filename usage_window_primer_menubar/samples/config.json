@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "poll_minutes": 5,
+  "start": null,
+  "targets": {
+    "agy_3p": {
+      "binary_path": null,
+      "enabled": false,
+      "model": "claude-sonnet-5-5-low",
+      "prompt": "Reply with the single word: ok",
+      "weekly_floor": 0.0
+    },
+    "agy_gemini": {
+      "binary_path": "agy",
+      "enabled": true,
+      "model": "gemini-4-hydrogen-low",
+      "prompt": "Reply with the single word: ok",
+      "weekly_floor": 0.1
+    },
+    "claude": {
+      "binary_path": "claude",
+      "enabled": true,
+      "model": "haiku",
+      "prompt": "Reply with the single word: ok",
+      "weekly_floor": 0.0
+    }
+  }
+}
