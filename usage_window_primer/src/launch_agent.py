@@ -12,24 +12,39 @@ trusting a command's own exit code, and a ``print`` that fails outright (a timeo
 unrunnable launchctl) is read as no answer at all, never as "not loaded", which would
 let an uninstall report success while the agent is still running.
 
+`launcher_program` selects the agent's program (the Toolkit Launcher documentation lives in
+the upstream repository, outside this export).
+When this checkout holds the launcher (`uwp_launcher` finds its client) on macOS and it
+answers healthy, the launcher is the program and ``--python <venv>/bin/python --script
+<script> --`` lead the arguments: the team-signed launcher is what lets Login Items honor
+the plist's ``AssociatedBundleIdentifiers``, which it ignores for an ad-hoc-signed
+interpreter. Present but not healthy, install refuses before the plist is written; absent,
+the plist keeps the direct form, ``[python, script, --mode, tick, ...]``.
+
 `LaunchdBackend` puts these functions behind the `scheduler.SchedulerBackend` interface,
 which is all the CLI calls.
 """
 
 from __future__ import annotations
 
+import json
 import plistlib
+import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 
+import uwp_launcher
 from process_run import Runner
 
 # AgentError is the error every backend shares.
 from scheduler import (
     MINUTES_PER_HOUR,
     AgentError,
+    InstallRefused,
     InstallRequest,
+    LauncherProgram,
     validate_poll_minutes,
 )
 from state_store import write_bytes_atomic
@@ -49,6 +64,19 @@ CONFIRM_ATTEMPTS = 5
 CONFIRM_INTERVAL_SECONDS = 0.5
 STDOUT_FILENAME = "launchd.out.log"
 STDERR_FILENAME = "launchd.err.log"
+#: The tray app's layout.json, the one source of its bundle id: the sibling project
+#: usage_window_primer_menubar, found beside this tool's own folder. Only the production
+#: seams name it; a backend handed None names no app.
+LIVE_TRAY_LAYOUT: Path = (
+    Path(__file__).resolve().parents[2] / "usage_window_primer_menubar" / "layout.json"
+)
+# A layout is a few hundred bytes; the bound only refuses a file that is plainly not one.
+TRAY_LAYOUT_MAX_BYTES = 64 * 1024
+TRAY_BUNDLE_ID_KEY = "bundle_id"
+#: The only platform the launcher exists on.
+_DARWIN = "darwin"
+#: The client's `locate` seam: (argv, timeout) -> (exit code, stdout, stderr).
+LocateRun = Callable[[Sequence[str], float], tuple[int, str, str]]
 
 
 def plist_path(home: Path) -> Path:
@@ -65,28 +93,114 @@ def calendar_minutes(poll_minutes: int) -> list[int]:
     return list(range(0, MINUTES_PER_HOUR, poll_minutes))
 
 
+def read_tray_bundle_ids(layout: Path | None) -> tuple[str, ...]:
+    """The tray app's bundle id from its *layout* file, as the plist's app list.
+
+    None reads nothing and an absent file names no app (the tray is not shipped
+    everywhere), so both give ``()``. A file that is present but unreadable, oversized,
+    not JSON, or without a non-empty string ``bundle_id`` raises AgentError, rather than
+    silently installing an agent Login Items files under the signer's name.
+    """
+    if layout is None:
+        return ()
+    try:
+        with layout.open("rb") as handle:
+            raw = handle.read(TRAY_LAYOUT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        raise AgentError(f"could not read the tray layout {layout}: {exc}") from exc
+    if len(raw) > TRAY_LAYOUT_MAX_BYTES:
+        raise AgentError(
+            f"the tray layout {layout} is larger than {TRAY_LAYOUT_MAX_BYTES} bytes"
+        )
+    return (_bundle_id_from(raw, layout),)
+
+
+def _bundle_id_from(raw: bytes, layout: Path) -> str:
+    """The non-empty string ``bundle_id`` in *raw*; AgentError naming *layout* if none."""
+    try:
+        parsed: object = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError both
+        raise AgentError(f"the tray layout {layout} is not JSON: {exc}") from exc
+    bundle_id = parsed.get(TRAY_BUNDLE_ID_KEY) if isinstance(parsed, dict) else None
+    if not isinstance(bundle_id, str) or not bundle_id:
+        raise AgentError(
+            f"the tray layout {layout} has no non-empty string {TRAY_BUNDLE_ID_KEY!r}"
+        )
+    return bundle_id
+
+
+def tick_arguments(state_dir: Path) -> list[str]:
+    """What every firing passes the script: one tick against *state_dir*."""
+    return ["--mode", "tick", "--state-dir", str(state_dir)]
+
+
+def launcher_program(
+    python: str,
+    script: str,
+    script_args: Sequence[str],
+    *,
+    client: ModuleType | None,
+    locate: LocateRun | None = None,
+    platform: str = sys.platform,
+    prefix: str = sys.prefix,
+    base_prefix: str = sys.base_prefix,
+) -> list[str] | None:
+    """The agent's launcher-form ProgramArguments, or None for the direct form.
+
+    None off macOS and when *client* is None (no launcher client in this checkout), and
+    whenever the client finds no launcher CLI. The interpreter is the virtual
+    environment's ``bin/python`` (*prefix* and *base_prefix* are ``sys``'s for a real
+    install), since the launcher's allowlist names that spelling; *script* is passed as
+    given. *locate* replaces the client's own ``locate`` call; None leaves it the real
+    one. A launcher present but not healthy raises InstallRefused with the client's text.
+    """
+    if platform != _DARWIN or client is None:
+        return None
+    interpreter = client.venv_python(python, prefix, base_prefix)
+    run = {} if locate is None else {"run": locate}
+    try:
+        program = client.launcher_program(
+            script, list(script_args), python=interpreter, platform=platform, **run
+        )
+    except client.LauncherRefused as error:
+        raise InstallRefused(str(error)) from error
+    return None if program is None else [str(word) for word in program]
+
+
+def live_launcher_program(
+    python: str, script: str, script_args: Sequence[str]
+) -> list[str] | None:
+    """`launcher_program` against this checkout's own client and the real ``locate``."""
+    return launcher_program(
+        python, script, script_args, client=uwp_launcher.load_client()
+    )
+
+
 def build_plist(
     python: str,
     script: str,
     state_dir: Path,
     poll_minutes: int,
     environment: Mapping[str, str] | None = None,
+    *,
+    apps: Sequence[str] = (),
+    program: Sequence[str] | None = None,
 ) -> bytes:
     """The agent plist: one tick of *script* on every poll slot, and one at load.
 
     A non-empty *environment* becomes the job's ``EnvironmentVariables``; an empty or
     absent one writes no such key, so the job inherits launchd's environment unchanged.
+    *apps* names the app the agent belongs to, written as ``AssociatedBundleIdentifiers``;
+    empty writes no such key. Login Items honors it only when the program is signed by
+    the app's team, so through the launcher, never for a bare interpreter. *program* is
+    the launcher form `launcher_program` chose; None writes the direct form.
     """
+    direct = [python, script, *tick_arguments(state_dir)]
     job: dict[str, object] = {
         "Label": LAUNCHD_LABEL,
-        "ProgramArguments": [
-            python,
-            script,
-            "--mode",
-            "tick",
-            "--state-dir",
-            str(state_dir),
-        ],
+        "ProgramArguments": direct if program is None else list(program),
         "StartCalendarInterval": [
             {"Minute": minute} for minute in calendar_minutes(poll_minutes)
         ],
@@ -96,6 +210,8 @@ def build_plist(
     }
     if environment:
         job["EnvironmentVariables"] = dict(environment)
+    if apps:
+        job["AssociatedBundleIdentifiers"] = list(apps)
     return plistlib.dumps(job, sort_keys=True)
 
 
@@ -218,17 +334,47 @@ class LaunchdBackend:
         run: Runner,
         home: Path,
         *,
+        tray_layout: Path | None = None,
+        launcher: LauncherProgram | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        """Drive launchctl through *run*; the plist lives under *home*."""
+        """Drive launchctl through *run*; the plist lives under *home*.
+
+        *tray_layout* is the tray app's layout.json naming its bundle id, read only at
+        install. None reads nothing: only the production seams name LIVE_TRAY_LAYOUT.
+        *launcher* chooses the program, asked only at install; None keeps the direct
+        form, and only the production seams name the live one.
+        """
         self._run = run
         self._plist_file = plist_path(home)
+        self.tray_layout = tray_layout
+        self.launcher = launcher
         self._sleep = sleep
 
     def install(self, request: InstallRequest) -> None:
-        """Write the plist for *request*, load it, and confirm launchd has it."""
+        """Write the plist for *request*, load it, and confirm launchd has it.
+
+        The plist names the tray's bundle id (`read_tray_bundle_ids`), read now and
+        baked in. A malformed layout raises AgentError before anything is written, and
+        a launcher present but not healthy InstallRefused.
+        """
+        apps = (
+            () if self.tray_layout is None else read_tray_bundle_ids(self.tray_layout)
+        )
+        program = (
+            None
+            if self.launcher is None
+            else self.launcher(
+                request.python, request.script, tick_arguments(request.state_dir)
+            )
+        )
         plist = build_plist(
-            request.python, request.script, request.state_dir, request.poll_minutes
+            request.python,
+            request.script,
+            request.state_dir,
+            request.poll_minutes,
+            apps=apps,
+            program=program,
         )
         install_agent(self._plist_file, plist, self._run, sleep=self._sleep)
 

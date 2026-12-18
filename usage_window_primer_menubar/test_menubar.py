@@ -39,7 +39,8 @@ import uwp_install  # noqa: E402 - as above
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_uwp_libs.py": 4,
     "test_uwp_layout.py": 5,
-    "test_uwp_bundle.py": 5,
+    "test_uwp_bundle.py": 7,
+    "test_uwp_icon.py": 25,
     "test_uwp_install.py": 15,
     "test_uwp_switch.py": 7,
     "test_uwp_status.py": 8,

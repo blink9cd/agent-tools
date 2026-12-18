@@ -3,10 +3,9 @@
 Why this exists
 ---------------
 A page that runs no script switches its tabs with CSS alone, and its content security
-policy allows exactly one style block, pinned by hash. The rules here are the generic half
-of fuzzwarden's status page, cut into named fragments at the boundaries its own rules sit
-between, so fuzzwarden rebuilds its style byte for byte by concatenating these and its own
-in their original order, and another page takes only the fragments it needs. Each fragment
+policy allows exactly one style block, pinned by hash. The shared rules are cut into named
+fragments so a caller can interleave its own rules between them in order and take only the
+fragments it needs. Each fragment
 starts at its first rule and ends with a newline; the fragment table in status_page_kit.md
 names each one's first and last rule. No fragment holds ``</style``, which would end the
 element early; a test holds that.
@@ -29,8 +28,8 @@ from typing import Final
 TAB_KEY: Final = re.compile(r"[A-Za-z0-9_-]+")
 
 #: The color tokens, light and then the dark scheme's; every other fragment reads them. The
-#: three `finding` blues draw something found, neither an error nor a warning (fuzzwarden's
-#: new findings, sourcewarden's believed leads).
+#: three `finding` blues draw something found, neither an error nor a warning (for example,
+#: new findings or leads).
 THEME: Final = """\
 :root { --bg: #f6f8fa; --fg: #1f2328; --muted: #59636e; --card: #ffffff; --border: #d1d9e0;
   --accent: #008080; --on-accent: #ffffff; --accent-bg: #e0f4f4; --accent-fg: #007373;
@@ -166,8 +165,8 @@ EXTRAS: Final = """\
 """
 
 #: The narrow-screen layout; a page puts it last, so it overrides the wide rules. Its
-#: `.hero` selector is fuzzwarden's, kept so the fragment reproduces that page byte for
-#: byte; on another page it matches nothing.
+#: `.hero` selector applies only to pages that define a `.hero` grid container; on other
+#: pages it matches nothing.
 NARROW: Final = """\
 @media (max-width: 48rem) {
   body { --gutter: 1rem; }

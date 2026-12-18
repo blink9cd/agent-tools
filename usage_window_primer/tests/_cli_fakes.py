@@ -105,6 +105,11 @@ def make_seams(
         out=out,
         err=err,
         platform=platform,
+        # Likewise never written: an absent layout names no tray app, and the real tray's
+        # layout.json is never read.
+        tray_layout=lambda: home / "tray-layout.json",
+        # No launcher: the direct form, and the real launcher's locate is never run.
+        launcher=lambda: None,
     )
     return seams, runner, out, err
 

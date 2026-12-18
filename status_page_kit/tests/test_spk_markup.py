@@ -18,9 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import status_page_kit as kit  # noqa: E402 - import follows the sys.path bootstrap above
 
-# The determinism convention fuzz_gate documents: this property test is ALSO run by
-# python_gate, so a randomized profile would make the coverage gate flaky. Only
-# `fuzz_gate --explore` overrides this with randomization and a time budget.
+# Keep the default profile deterministic so normal test and coverage runs stay
+# reproducible; an exploratory fuzz run can override this with randomization and a time budget.
 # deadline=None: a per-example wall-clock deadline measures machine load, not
 # correctness. too_slow is suppressed because a cold cache's first text draw pays
 # Hypothesis's one-time setup, which under load outlasts even no deadline's limit.
@@ -56,9 +55,9 @@ def test_fuzz_esc(value: str) -> None:
 class EscPropertyTest(unittest.TestCase):
     """Runs the module-level property under unittest, which would otherwise skip it.
 
-    The property stays a MODULE-LEVEL function because `fuzz_gate --explore` reaches it
+    The property stays a module-level function so an external fuzz runner can look it up
     with `getattr` on the imported module; unittest collects only TestCase methods, so
-    this one line is what makes it run in the gate.
+    this one line is what makes it run under unittest.
     """
 
     def test_the_esc_property_holds(self) -> None:

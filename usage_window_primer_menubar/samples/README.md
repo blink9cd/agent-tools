@@ -22,5 +22,5 @@ print(layout.paths(pathlib.Path.home()).settings_file.name)"
 
 The first command prints `0.1.0`; the second prints `settings.json` (derived inside the
 user's Application Support directory for `usage-window-primer-menubar`).
-`tests/test_uwp_samples.py` verifies all three sample files against the contract on every
+`usage_window_primer_menubar/tests/test_uwp_samples.py` verifies all three sample files against the contract on every
 test run.

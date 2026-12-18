@@ -11,16 +11,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _fakes import RunResult, ScriptedRunner  # noqa: E402 - import follows the sys.path bootstrap above
+import launch_agent  # noqa: E402 - same bootstrap
 from launch_agent import (  # noqa: E402 - same bootstrap
     ID_COMMAND,
     LAUNCHCTL,
     LAUNCHD_LABEL,
+    LIVE_TRAY_LAYOUT,
     LaunchdBackend,
     calendar_minutes,
 )
@@ -28,6 +31,7 @@ from scheduler import (  # noqa: E402 - same bootstrap
     AgentError,
     InstallRequest,
     default_state_dir,
+    live_tray_layout,
     select_backend,
     validate_poll_minutes,
 )
@@ -72,6 +76,18 @@ class SelectBackendTest(unittest.TestCase):
                     environ={},
                 )
                 self.assertEqual(backend.label, "launchd agent")
+
+    def test_launchd_gets_the_tray_layout(self) -> None:
+        layout = Path("/opt/fake/layout.json")
+        backend = select_backend(
+            "darwin",
+            run=ScriptedRunner({}),
+            home=Path("/opt/fake/home"),
+            environ={},
+            tray_layout=layout,
+        )
+        assert isinstance(backend, LaunchdBackend)
+        self.assertEqual(backend.tray_layout, layout)
 
 
 class DefaultStateDirTest(unittest.TestCase):
@@ -133,6 +149,46 @@ class LaunchdBackendTest(unittest.TestCase):
 
     def _backend(self, runner: ScriptedRunner) -> LaunchdBackend:
         return LaunchdBackend(runner, self.home, sleep=self.sleeps.append)
+
+    def _install_with_layout(self, layout: Path | None) -> dict[str, object]:
+        """Install once with *layout* as the tray's layout.json; the written plist."""
+        runner = ScriptedRunner(_answers(print=[_NOT_FOUND, _OK]))
+        request = InstallRequest("p", "s", Path("/opt/fake/state"), 5)
+        backend = LaunchdBackend(
+            runner, self.home, tray_layout=layout, sleep=self.sleeps.append
+        )
+        backend.install(request)
+        job: dict[str, object] = plistlib.loads(self.plist.read_bytes())
+        return job
+
+    def test_install_names_the_tray_app_from_its_layout(self) -> None:
+        layout = self.home / "layout.json"
+        layout.write_text(
+            '{"bundle_id": "local.example.menubar"}', encoding="utf-8", newline="\n"
+        )
+        job = self._install_with_layout(layout)
+        self.assertEqual(job["AssociatedBundleIdentifiers"], ["local.example.menubar"])
+
+    def test_install_names_no_app_when_the_layout_is_absent(self) -> None:
+        job = self._install_with_layout(self.home / "layout.json")
+        self.assertNotIn("AssociatedBundleIdentifiers", job)
+
+    def test_install_refuses_a_malformed_layout_before_writing(self) -> None:
+        layout = self.home / "layout.json"
+        layout.write_text("{}", encoding="utf-8", newline="\n")
+        with self.assertRaises(AgentError):
+            self._install_with_layout(layout)
+        self.assertFalse(self.plist.exists())
+
+    def test_no_layout_named_reads_nothing_and_names_no_app(self) -> None:
+        with mock.patch.object(
+            launch_agent, "read_tray_bundle_ids", side_effect=AssertionError("read")
+        ):
+            job = self._install_with_layout(None)
+        self.assertNotIn("AssociatedBundleIdentifiers", job)
+
+    def test_the_live_tray_layout_is_launch_agents(self) -> None:
+        self.assertEqual(live_tray_layout(), LIVE_TRAY_LAYOUT)
 
     def test_install_writes_the_plist_and_loads_it(self) -> None:
         runner = ScriptedRunner(

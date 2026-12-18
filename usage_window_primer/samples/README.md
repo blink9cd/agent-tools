@@ -47,5 +47,8 @@ cat "$dir/usage_window_primer.log"
 ```
 
 Everything after the line's leading timestamp, which is the moment the tick ran, must
-equal `expected_log_error.txt`. `usage_window_primer/tests/test_samples.py` checks this pair on every
+equal `expected_log_error.txt`. The error sample also attempts to post a macOS pause
+notification via `/usr/bin/osascript` and may print a harmless `WARNING:` line to stderr
+when notifications are unavailable (such as in a headless or sandboxed session), while
+still exiting 0 and writing the expected log line. `usage_window_primer/tests/test_samples.py` checks this pair on every
 test run too.

@@ -81,14 +81,26 @@ records are in [`usage_window_primer/usage_window_primer.md`](usage_window_prime
 ### Optional macOS menu-bar tray
 
 An optional native Swift menu-bar tray (`usage_window_primer_menubar`) shows each
-enabled target's five-hour window, remaining 5h and weekly quota (for Antigravity targets),
+enabled target's 5-hour window, remaining 5-hour and weekly quota (for Antigravity targets),
 schedule, and aggregate health, and provides actions to open the HTML status window, open
 the log, trigger a ping now (for all enabled targets), toggle
 individual targets (`--mode set-target`), and toggle the primer agent or Start at login.
-It needs macOS 14 or newer, Python 3.12 or newer, and Xcode or the Xcode Command
-Line Tools (`swift` and `codesign`, with a local signing identity in
-`~/.config/swift_gate/signing.toml` outside every checkout). Its icons are drawn natively in
-Swift, so no Inkscape or external icon toolchain is required:
+It needs macOS 14 or newer, Python 3.12 or newer, Xcode or the Xcode Command
+Line Tools (`swift` and `codesign`), and a code-signing certificate in your keychain (a
+self-signed Code Signing certificate from Keychain Access → Certificate Assistant works).
+A pre-rendered `AppIcon.icns` ships beside the SVG drawings, so Inkscape is only needed
+if you edit the SVGs and regenerate `AppIcon.icns` (see *The app icon* in
+[`usage_window_primer_menubar/menubar.md`](usage_window_primer_menubar/menubar.md)).
+Create `~/.config/swift_gate` (for example, `mkdir -p ~/.config/swift_gate`) and name the
+certificate in `~/.config/swift_gate/signing.toml`, outside every checkout. Keep it a
+regular file (not a symlink) owned by you and not writable by group or others (for
+example, `chmod 600 ~/.config/swift_gate/signing.toml`):
+
+```toml
+identity = "<the certificate's name>"
+```
+
+Then install and check status from the repository root:
 
 ```bash
 python usage_window_primer_menubar/menubar.py --mode install
@@ -97,7 +109,7 @@ python usage_window_primer_menubar/menubar.py --mode status
 
 See [`usage_window_primer_menubar/menubar.md`](usage_window_primer_menubar/menubar.md) for
 every mode (`version`, `build`, `install`, `uninstall`, `status`, `enable`, `disable`,
-`switch`), options, and exit codes.
+`switch`, `icon-write`, `icon-check`), options, and exit codes.
 
 ### The ping and what it costs
 
@@ -231,6 +243,7 @@ python usage_window_primer_menubar/test_menubar.py
 python atomic_write/test_atomic_write.py
 python bounded_run/test_bounded_run.py
 python help_formatter/test_help_formatter.py
+python inkscape_locate/test_inkscape_locate.py
 python launchd_agent/test_launchd_agent.py
 python live_pid_guard/test_live_pid_guard.py
 python menubar_kit/test_menubar_kit.py

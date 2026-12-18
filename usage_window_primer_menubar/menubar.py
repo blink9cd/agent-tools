@@ -2,7 +2,8 @@
 """menubar: the command line of `usage_window_primer`'s menu-bar tray.
 
 The modes are ``version``, ``build``, ``install``, ``uninstall``, ``status``, ``enable``,
-``disable``, and ``switch``; see ``menubar.md`` and ``src/uwp_*.py`` for details.
+``disable``, ``switch``, ``icon-write``, and ``icon-check``; see ``menubar.md`` and
+``src/uwp_*.py`` for details (``uwp_icon`` holds the app icon's drawings).
 
 Importing this module puts ``src/`` and the shared libraries (through
 `uwp_libs.install`) on ``sys.path``, so it runs from any working directory with no
@@ -43,6 +44,7 @@ MODES: Final = (
     "enable",
     "disable",
     "switch",
+    *uwp_cli.ICON_MODES,
 )
 #: Supported output formats for `--mode status`.
 FORMATS: Final = ("table", "json")
@@ -57,7 +59,10 @@ EPILOG: Final = (
     "Prerequisites: Python >=3.12 (see pyproject.toml) and macOS 14 or later. "
     "build and install need the Swift toolchain; build --sign (the default) and install "
     "also need codesign and a signing identity in ~/.config/swift_gate/signing.toml, "
-    "outside every checkout. No Inkscape or external icon toolchain is required. "
+    "outside every checkout. build and install copy the pre-rendered icon/AppIcon.icns "
+    "by default; Inkscape (or INKSCAPE naming it), sips, and iconutil are only needed "
+    "when icon/AppIcon.icns is absent or being regenerated. icon-write and icon-check "
+    "need none of these. "
     "Run order: build (optional, to verify compilation), then install from the main "
     "checkout, never a linked worktree, with the interpreter the app's commands should "
     "run under; the checkout must hold usage_window_primer/usage_window_primer.py. "
@@ -65,7 +70,9 @@ EPILOG: Final = (
     "Exit codes: 0 done or, for status, healthy/off; 1 build, sign, launchd, or "
     "filesystem failure, or, for status, needs attention; 2 usage error or refused, "
     "or, for status, cannot judge (including not installed); for switch, enable, and "
-    "disable, 0 switched and 2 could not; version always exits 0."
+    "disable, 0 switched and 2 could not; icon-write rewrites the app icon's two "
+    "committed drawings, and icon-check exits 0 when both are current, 1 when any is "
+    "stale; version always exits 0."
 )
 
 

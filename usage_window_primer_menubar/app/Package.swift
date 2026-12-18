@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 // Usage Window Primer's menu-bar tray: rolling-window status from state.json and config.json,
-// native A1 template and Dock icons, a tested core, the live layer, and the executable.
+// a native template menu-bar glyph, a tested core, the live layer, and the executable.
 import PackageDescription
 
 let package = Package(

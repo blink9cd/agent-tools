@@ -99,7 +99,7 @@ for reading and for the tests; copy it to start a new app's.
   reads: format 1, tool, exit code, verdict, summary, rows, reasons.
   An app composes them in this order: `check_switch` first (a switched-off agent is the
   `off_report`, ahead of every other check), then a missing agent plist reads "not
-  installed" as a cannot-judge reason and stops, then `check_agent`, `check_app` and the
+  installed" as a cannot-judge reason and stops, then `check_agent`, `check_app`, and the
   app's own checks.
 
 ### What stays app-specific
@@ -166,11 +166,11 @@ Pure types, tested to 100% region coverage by `swift_gate`:
   command wrote to standard error, cut to 200 characters (`CommandOutcome.errorTail(from:)`),
   or empty, so an app can show a reason when standard output holds none.
 - The warden family's frame: `WardenMark` (the 24-unit grid, the shield as a
-  `WardenShape` of `WardenStep`s, both cracks, `crackPath(_:)`, and the cracks' width, caps
+  `WardenShape` of `WardenStep`s, both cracks, `crackPath(_:)`, and the cracks' width, caps,
   and joins) and the `WardenSign` protocol, through which a tray passes only its own sign:
   `cutStrokes` (cut in the cracks' stroke), `cutAreas` (cut), and `fillBacks` (filled back
   after every cut).
-- `AgentSetting(label:name:confirmOn:)`: one agent a tray's Settings switch, decoded from
+- `AgentSetting(label:name:confirmOn:)`: one agent a tray's Settings menu switches, decoded from
   the settings document's `{label, name, confirm_on}`; `confirmOn` asks before switching on.
 - `LaunchdOverrides`: `command(uid:)` (the read-only `launchctl print-disabled gui/<uid>`),
   `parse(_:)` (label to disabled, every other line skipped), and `isOn(_:in:)` (on unless an
@@ -225,13 +225,12 @@ only draw (`[tool.swift_gate] exclude`):
   `.hide` draws nothing at all, divider included, and `.message(text)` draws the divider,
   the heading, and a `MessageLine(text)`, decided by `SectionFill`. The rows are set by a
   `SectionRows` kind, so a tray names a kind and never a number: `.standard` (the default;
-  health and status) is rows 4 apart, inset 2 above and below; `.tight` (crashwarden's
-  waiting rows) is rows 2 apart with no inset, as that menu had them.
+  health and status) is rows 4 apart, inset 2 above and below; `.tight` (compact
+  waiting rows) is rows 2 apart with no inset.
   `MenuGroup { ... }` is an unheaded group of action rows: a bare divider, then the rows
   straight in the outer stack. `SettingsStack { ... }` holds the Settings disclosure's groups,
   2 apart, indented 10 and inset 2. `MenuLayout` names every number, and `MenuLayout.width`
-  (420, also `MenuStack.width`) is every tray's menu width. The numbers are crashwarden's
-  menu as it stood before the trays shared one frame.
+  (420, also `MenuStack.width`) is every tray's menu width.
 - `TitleRow`: the app name and its version.
 - `SectionHeader` and `LeadingColumn`: a Settings group's heading with a dividing line
   above it, and the width and gap that line a health dot up under an action's icon. The
@@ -278,7 +277,7 @@ only draw (`[tool.swift_gate] exclude`):
 - `WardenMarkDrawing.draw(in:rect:sign:)`: the frame and a `WardenSign` into a flipped
   context, the cuts erased with the clear blend inside a transparency layer of their own, so
   they remove only the shield. Its pixels are proven by `MenubarKitViewsSmokeTests`.
-- `PagePresenter`, `ActivationPolicySetter`, `ExternalOpener`, and `LiveHostSeams`: the D1
+- `PagePresenter`, `ActivationPolicySetter`, `ExternalOpener`, and `LiveHostSeams`: the
   presentation seam for in-app status pages (`showPage(at:)`), plus injectable activation-policy
   and external-opener seams so smoke tests verify Dock toggling and external handoffs without
   mutating the host. Today backed by `PageWindowController`; a future native `status.json`
@@ -299,6 +298,14 @@ only draw (`[tool.swift_gate] exclude`):
   `posix_spawn`. Their process and file boundaries, and the window fit, are proven live by
   the `MenubarKitViewsSmokeTests` target, which uses throwaway scripts and folders of its
   own.
+- `ProcessCommandRunner.start(_:done:)`: `run` plus a `CommandHandle` for a Stop button.
+  The handle's `cancel()` kills the command's whole process group with SIGKILL, at once
+  rather than at the timeout; it is idempotent, and a no-op once the run has ended on its
+  own. `done` still fires exactly once. A canceled run reports
+  `.exited(code: 128 + SIGKILL, ...)` with whatever output arrived, because
+  `CommandOutcome` carries no cancel flag (adding one would break every app's exhaustive
+  matches), so a caller reads cancellation from `handle.isCanceled`. The flag is set before
+  the kill, so it already holds when `done` runs. `run` is unchanged.
 - `RunLoopClock`: the live `MenubarClock`, over the system uptime and `Timer`s on the main
   run loop's common modes, so timers keep firing while the menu is open. A repeating timer
   may fire up to `toleranceShare` (a tenth) of its period late, so the system can batch

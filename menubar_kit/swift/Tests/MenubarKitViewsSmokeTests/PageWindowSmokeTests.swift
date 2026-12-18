@@ -118,6 +118,9 @@ struct PageWindowSmokeTests {
 
     #expect(policies == [.regular])
     #expect(await eventually { loads >= 1 })
+    #expect(
+      controller.webView?.configuration.defaultWebpagePreferences.allowsContentJavaScript == false
+    )
     #expect(controller.window?.title == "SmokeApp: Status V1")
 
     #expect(

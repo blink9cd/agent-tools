@@ -28,8 +28,9 @@ from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_SIGNED_OUT,
 )
 
-# Deterministic Hypothesis profile matching test_usage_window_primer.py so fuzz_gate
-# sees a registered profile with deadline=None and HealthCheck.too_slow suppressed.
+# Deterministic Hypothesis profile matching test_usage_window_primer.py, registered at
+# import with deadline=None and HealthCheck.too_slow suppressed so an exploratory fuzz
+# run can still override it.
 settings.register_profile(
     "deterministic",
     derandomize=True,
@@ -106,6 +107,56 @@ class ParseAgyUsageJsonTest(unittest.TestCase):
             ),
         )
 
+    def test_missing_remaining_fraction_keeps_valid_future_reset_time(self) -> None:
+        stdout = _usage_payload(
+            [
+                {
+                    "buckets": [
+                        {
+                            "id": "gemini-5h",
+                            "reset_time": _FUTURE_5H.isoformat(),
+                        }
+                    ]
+                }
+            ]
+        )
+        snapshot = parse_agy_usage_json(stdout, "", 0, now=_NOW)
+        bucket = snapshot.buckets[AGY_GEMINI_TARGET]
+        self.assertIsNone(bucket.five_hour_remaining)
+        self.assertEqual(bucket.five_hour_resets_at, _FUTURE_5H)
+
+    def test_full_five_hour_bucket_ignores_floating_reset_time(self) -> None:
+        """An unused 5h bucket (100% remaining) reports a floating now+5h reset_time."""
+        stdout = _usage_payload(
+            [
+                {
+                    "buckets": [
+                        {
+                            "id": "gemini-5h",
+                            "remaining_fraction": 1.0,
+                            "reset_time": _FUTURE_5H.isoformat(),
+                        },
+                        {
+                            "id": "gemini-weekly",
+                            "remaining_fraction": 1.0,
+                            "reset_time": _FUTURE_WEEKLY.isoformat(),
+                        },
+                    ]
+                }
+            ]
+        )
+        snapshot = parse_agy_usage_json(stdout, "", 0, now=_NOW)
+        self.assertEqual(snapshot.outcome, "ok")
+        self.assertEqual(
+            snapshot.buckets[AGY_GEMINI_TARGET],
+            AgyBucketQuota(
+                five_hour_remaining=1.0,
+                five_hour_resets_at=None,
+                weekly_remaining=1.0,
+                weekly_resets_at=_FUTURE_WEEKLY,
+            ),
+        )
+
     def test_untrusted_far_future_five_hour_reset_time_is_rejected(self) -> None:
         stdout = _usage_payload(
             [
@@ -157,12 +208,12 @@ class ParseAgyUsageJsonTest(unittest.TestCase):
                     "buckets": [
                         {
                             "id": "gemini-5h",
-                            "remaining_fraction": 1.0,
+                            "remaining_fraction": 0.5,
                             "reset_time": _NOW.isoformat(),
                         },
                         {
                             "id": "3p-5h",
-                            "remaining_fraction": 1.0,
+                            "remaining_fraction": 0.5,
                             "reset_time": (_NOW - timedelta(minutes=1)).isoformat(),
                         },
                     ]
@@ -377,6 +428,23 @@ class AgyOutputFuzzTest(unittest.TestCase):
         "",
         0,
     )
+    @example(
+        _usage_payload(
+            [
+                {
+                    "buckets": [
+                        {
+                            "id": "gemini-5h",
+                            "remaining_fraction": 1.0,
+                            "reset_time": _FUTURE_5H.isoformat(),
+                        }
+                    ]
+                }
+            ]
+        ),
+        "",
+        0,
+    )
     def test_fuzz_parse_agy_usage_json(
         self, stdout: str, stderr: str, exit_code: int
     ) -> None:
@@ -387,6 +455,8 @@ class AgyOutputFuzzTest(unittest.TestCase):
             if bucket.five_hour_remaining is not None:
                 self.assertGreaterEqual(bucket.five_hour_remaining, 0.0)
                 self.assertLessEqual(bucket.five_hour_remaining, 1.0)
+                if bucket.five_hour_remaining == 1.0:
+                    self.assertIsNone(bucket.five_hour_resets_at)
             if bucket.weekly_remaining is not None:
                 self.assertGreaterEqual(bucket.weekly_remaining, 0.0)
                 self.assertLessEqual(bucket.weekly_remaining, 1.0)

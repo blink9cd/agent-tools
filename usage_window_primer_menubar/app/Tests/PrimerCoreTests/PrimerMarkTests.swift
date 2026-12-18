@@ -8,8 +8,6 @@ import Testing
   #expect(PrimerMark.center == CGPoint(x: 12, y: 12))
   #expect(PrimerMark.arcSweepDegrees == 300)
   #expect(PrimerMark.arcRadius > PrimerMark.sparkOuterRadius)
-  #expect(PrimerMark.dockIconSize == 128)
-  #expect(PrimerMark.dockCornerRadius > 0)
 
   let arcBounds = PrimerMark.arcPath.boundingBoxOfPath
   #expect(arcBounds.width > 16 && arcBounds.height > 16)

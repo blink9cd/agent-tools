@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-tools"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local tools for Claude and Antigravity: multi-agent usage window primer, macOS menu-bar tray, and desktop Remote Control session reviver"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -79,6 +79,7 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/signed_app",
   "$MYPY_CONFIG_FILE_DIR/signed_app/src",
   "$MYPY_CONFIG_FILE_DIR/signed_app/tests",
+  "$MYPY_CONFIG_FILE_DIR/inkscape_locate",
   "$MYPY_CONFIG_FILE_DIR/swift_gate",
   "$MYPY_CONFIG_FILE_DIR/swift_gate/src",
   "$MYPY_CONFIG_FILE_DIR/pyproject_config",

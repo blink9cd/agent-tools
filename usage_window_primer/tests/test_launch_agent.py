@@ -6,6 +6,7 @@ agent list.
 
 from __future__ import annotations
 
+import json
 import plistlib
 import sys
 import tempfile
@@ -23,12 +24,15 @@ from launch_agent import (  # noqa: E402 - same bootstrap
     ID_COMMAND,
     LAUNCHCTL,
     LAUNCHD_LABEL,
+    LIVE_TRAY_LAYOUT,
+    TRAY_LAYOUT_MAX_BYTES,
     AgentError,
     agent_loaded,
     build_plist,
     calendar_minutes,
     install_agent,
     plist_path,
+    read_tray_bundle_ids,
     uninstall_agent,
     user_domain,
 )
@@ -131,6 +135,90 @@ class PlistTest(unittest.TestCase):
                     build_plist("p", "s", Path("/opt/fake/state"), 5, environment)
                 )
                 self.assertNotIn("EnvironmentVariables", job)
+
+    def test_plist_names_the_apps_it_is_given(self) -> None:
+        # Login Items lists the agent under the app named here, not the signer's name.
+        apps = ("local.example.menubar",)
+        job = plistlib.loads(
+            build_plist("p", "s", Path("/opt/fake/state"), 5, apps=apps)
+        )
+        self.assertEqual(job["AssociatedBundleIdentifiers"], ["local.example.menubar"])
+
+    def test_no_apps_writes_no_bundle_key(self) -> None:
+        # Unmapped, the plist stays byte for byte what it was before the key existed.
+        before = build_plist("p", "s", Path("/opt/fake/state"), 5)
+        after = build_plist("p", "s", Path("/opt/fake/state"), 5, apps=())
+        self.assertEqual(before, after)
+        self.assertNotIn("AssociatedBundleIdentifiers", plistlib.loads(before))
+
+
+class TrayLayoutTest(unittest.TestCase):
+    """The tray's layout.json, the one source of the bundle id the plist names."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.layout = Path(self._tmp.name) / "layout.json"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _read(self, text: str) -> tuple[str, ...]:
+        self.layout.write_text(text, encoding="utf-8", newline="\n")
+        return read_tray_bundle_ids(self.layout)
+
+    def test_none_reads_nothing(self) -> None:
+        self.assertEqual(read_tray_bundle_ids(None), ())
+
+    def test_an_absent_layout_names_no_app(self) -> None:
+        # The tray not shipped (Windows, a partial export) is normal, not an error.
+        self.assertEqual(read_tray_bundle_ids(self.layout), ())
+
+    def test_a_layout_names_its_bundle_id(self) -> None:
+        text = '{"bundle_id": "local.example.menubar", "primer_label": "x"}'
+        self.assertEqual(self._read(text), ("local.example.menubar",))
+
+    def test_a_malformed_layout_raises(self) -> None:
+        cases = {
+            "not json": "{",
+            "not an object": "[]",
+            "no bundle id": "{}",
+            "empty bundle id": '{"bundle_id": ""}',
+            "non-string bundle id": '{"bundle_id": 7}',
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name), self.assertRaises(AgentError) as caught:
+                self._read(text)
+            self.assertIn(str(self.layout), str(caught.exception))
+
+    def test_undecodable_bytes_raise(self) -> None:
+        self.layout.write_bytes(b"\xff\xfe{")
+        with self.assertRaises(AgentError):
+            read_tray_bundle_ids(self.layout)
+
+    def test_an_oversized_layout_raises(self) -> None:
+        self.layout.write_bytes(b" " * (TRAY_LAYOUT_MAX_BYTES + 1))
+        with self.assertRaises(AgentError) as caught:
+            read_tray_bundle_ids(self.layout)
+        self.assertIn("larger than", str(caught.exception))
+
+    def test_an_unreadable_layout_raises(self) -> None:
+        # A folder where the file should be: present, yet no read can succeed.
+        self.layout.mkdir()
+        with self.assertRaises(AgentError):
+            read_tray_bundle_ids(self.layout)
+
+    def test_the_live_layout_is_the_trays_sibling_project(self) -> None:
+        self.assertEqual(
+            LIVE_TRAY_LAYOUT.parts[-2:], ("usage_window_primer_menubar", "layout.json")
+        )
+        self.assertEqual(LIVE_TRAY_LAYOUT.parents[1], _TOOL_ROOT.parent)
+
+    @unittest.skipUnless(LIVE_TRAY_LAYOUT.is_file(), "the tray is not shipped here")
+    def test_the_live_layout_names_this_agent_as_its_primer(self) -> None:
+        # The coupling runs both ways: the tray names this label, this plist names it.
+        layout = json.loads(LIVE_TRAY_LAYOUT.read_text(encoding="utf-8"))
+        self.assertEqual(layout["primer_label"], LAUNCHD_LABEL)
+        self.assertEqual(read_tray_bundle_ids(LIVE_TRAY_LAYOUT), (layout["bundle_id"],))
 
 
 class UserDomainTest(unittest.TestCase):

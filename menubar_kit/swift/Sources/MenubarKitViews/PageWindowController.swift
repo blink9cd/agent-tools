@@ -121,6 +121,7 @@ extension PageWindowController {
     let frame = NSRect(origin: .zero, size: Self.defaultSize)
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
+    config.defaultWebpagePreferences.allowsContentJavaScript = false
     let handler = WeakScriptMessageHandler { [weak self] href in
       self?.handleBridgedFileLink(href)
     }

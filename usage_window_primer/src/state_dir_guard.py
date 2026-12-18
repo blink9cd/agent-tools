@@ -63,6 +63,12 @@ else:  # pragma: only-on posix
         return os.geteuid()
 
 
+def resolve_state_dir(chosen: Path) -> Path:
+    """Resolve *chosen*'s parent without following a symlink at *chosen* itself."""
+    expanded = chosen.expanduser()
+    return expanded.parent.resolve() / expanded.name
+
+
 def state_dir_text_problem(text: str) -> str | None:
     """Why *text* cannot name a state directory, or None."""
     if has_unsafe_character(text):

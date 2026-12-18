@@ -1,8 +1,7 @@
-// The menu-bar application entry point: assigns the native primer Dock icon at startup and
-// hosts the window-style MenuBarExtra.
+// The menu-bar application entry point: hosts the window-style MenuBarExtra. The app's icon
+// is the bundle's AppIcon.icns; nothing overrides it at run time.
 //
 // Excluded from coverage as a real-host seam: SwiftUI and AppKit lifecycle only.
-import AppKit
 import MenubarKitViews
 import PrimerLive
 import SwiftUI
@@ -10,10 +9,6 @@ import SwiftUI
 /// Usage Window Primer menu-bar app.
 struct UsageWindowPrimerApp: App {
   @StateObject private var state = AppState.live()
-
-  init() {
-    NSApplication.shared.applicationIconImage = BarLabel.dockIcon()
-  }
 
   var body: some Scene {
     MenuBarExtra {

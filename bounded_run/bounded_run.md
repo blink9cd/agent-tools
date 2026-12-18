@@ -460,7 +460,7 @@ failed, the call was refused first, or the child started but containing it (putt
 Windows job) raised before its watchdog was made, so that error is raised with no pid named.
 The return value stays a `CompletedProcess`, which
 holds no pid, so every existing caller is unchanged. It exists for a caller that must name each
-child afterwards, a crash-report claim, say: the pid is free for reuse once the run has ended,
+child afterward, a crash-report claim, say: the pid is free for reuse once the run has ended,
 so it names the child only beside the time it ran, which the caller measures itself.
 
 The value must be a positive `int`; anything else (`0`, a negative, a `float`, a `bool`) raises

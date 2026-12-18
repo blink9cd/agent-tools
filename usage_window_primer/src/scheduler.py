@@ -8,7 +8,7 @@ and checks the poll interval with the shared `validate_poll_minutes`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -26,6 +26,16 @@ LOCAL_APP_DATA_VARIABLE = "LOCALAPPDATA"
 
 class AgentError(Exception):
     """The scheduler did not end up in the state a command asked for."""
+
+
+class InstallRefused(AgentError):
+    """The install was refused before anything was scheduled: the CLI exits 2 on it."""
+
+
+#: launchd's launcher seam: (python, script, script arguments) to the agent's
+#: launcher-form ProgramArguments, or None for the direct form. Raises InstallRefused when
+#: a launcher is present but not healthy.
+LauncherProgram = Callable[[str, str, Sequence[str]], "list[str] | None"]
 
 
 @dataclass(frozen=True)
@@ -84,19 +94,41 @@ def default_state_dir(home: Path, environ: Mapping[str, str], platform: str) -> 
     return home / HOME_STATE_DIRNAME
 
 
+def live_tray_layout() -> Path | None:
+    """launch_agent's LIVE_TRAY_LAYOUT, the tray app's layout.json, for the production seams."""
+    # Imported on call, as select_backend imports its backends, so --help and the modes
+    # that build no backend never load launch_agent.
+    from launch_agent import LIVE_TRAY_LAYOUT
+
+    return LIVE_TRAY_LAYOUT
+
+
+def live_launcher() -> LauncherProgram | None:
+    """launch_agent's live launcher seam, for the CLI's production seams."""
+    # Imported on call, as select_backend imports its backends, so --help and the modes
+    # that build no backend never load launch_agent.
+    from launch_agent import live_launcher_program
+
+    return live_launcher_program
+
+
 def select_backend(
     platform: str,
     *,
     run: Runner,
     home: Path,
     environ: Mapping[str, str],
+    tray_layout: Path | None = None,
+    launcher: LauncherProgram | None = None,
 ) -> SchedulerBackend:
     """The backend for *platform*: Task Scheduler on win32, launchd everywhere else.
 
-    *home* places launchd's plist; *environ* names the Task Scheduler logon user.
+    *home* places launchd's plist; *environ* names the Task Scheduler logon user;
+    *tray_layout* names the app launchd's plist names, and *launcher* which program it
+    runs; None reads none and keeps the direct form. Task Scheduler takes neither.
     """
     # Both backends are imported here rather than at the top: each imports this module's
-    # AgentError, InstallRequest and validate_poll_minutes, so a top-level import would
+    # AgentError, InstallRequest, and validate_poll_minutes, so a top-level import would
     # be circular.
     # The branch tests the injected *platform*, not the host's sys.platform, so the
     # win32 install test reaches it on every host.
@@ -106,4 +138,4 @@ def select_backend(
         return TaskSchedulerBackend(run, environ)
     from launch_agent import LaunchdBackend
 
-    return LaunchdBackend(run, home)
+    return LaunchdBackend(run, home, tray_layout=tray_layout, launcher=launcher)

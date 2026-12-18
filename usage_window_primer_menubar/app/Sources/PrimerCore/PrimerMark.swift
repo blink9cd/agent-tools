@@ -3,8 +3,8 @@ import CoreGraphics
 /// Pure geometry for the primer mark: an open 300-degree rolling-window arc enclosing a
 /// centered 4-point AI spark, defined on a 24x24 grid with y running downward.
 ///
-/// Drawn natively in `BarLabel` as both a 16x16 monochrome template image for the menu bar and
-/// a 128x128 rounded-squircle Dock icon, with zero external image assets required.
+/// Drawn natively in `BarLabel` as the 16x16 monochrome template image for the menu bar. The
+/// app's icon is the bundle's `AppIcon.icns`, drawn from the same geometry by `uwp_icon`.
 public enum PrimerMark {
   /// Side length of the design grid.
   public static let grid: CGFloat = 24
@@ -14,16 +14,13 @@ public enum PrimerMark {
   public static let arcRadius: CGFloat = 9.0
   /// Stroke width of the rolling-window arc on the 24-unit grid.
   public static let arcLineWidth: CGFloat = 2.2
-  /// Starting angle of the arc in degrees (2 o'clock in y-down coordinates).
-  public static let arcStartDegrees: CGFloat = -30
+  /// Starting angle of the arc in degrees (12 o'clock in y-down coordinates), so the
+  /// clockwise sweep ends at 10 o'clock and the gap sits at the upper left.
+  public static let arcStartDegrees: CGFloat = -90
   /// Sweep of the open rolling-window arc in degrees (leaving a 60-degree opening).
   public static let arcSweepDegrees: CGFloat = 300
   /// Outer tip radius of the centered 4-point AI spark.
   public static let sparkOuterRadius: CGFloat = 5.4
-  /// Side length of the rendered Dock icon in points.
-  public static let dockIconSize: CGFloat = 128
-  /// Corner radius of the Dock icon's rounded squircle.
-  public static let dockCornerRadius: CGFloat = 28
 
   /// Open 300-degree rolling-window arc path on the 24-unit grid.
   public static var arcPath: CGPath {

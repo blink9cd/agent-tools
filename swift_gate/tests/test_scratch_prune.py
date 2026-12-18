@@ -392,7 +392,10 @@ class RunPruneTests(test_cli._CliCase):
         dead = swgate_stages.scratch_for(gone, self.base)
         write(dead / "out" / "build.o", "object")
         write(dead / MARKER, str(gone))
-        code, out, _ = self.main([], StagedRunner())
+        # The report's header names the package from ``~``, so the temp tree stands in
+        # for the home: with the real home, the last assertion held only on a host whose
+        # temp folder sits under it, and failed wherever it does not (Linux's /tmp).
+        code, out, _ = self.main([], StagedRunner(), home=self.root)
         self.assertNotEqual(code, 2, out)
         self.assertFalse(dead.exists())
         own = swgate_stages.scratch_for(self.pkg, self.base)

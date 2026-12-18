@@ -2,8 +2,8 @@
 
 Both parsers treat external CLI output as untrusted data and never raise. Five-hour
 window ends are validated with ``window_rules.trusted_window_end`` so a stale epoch
-sentinel (``1970-01-01T00:00:00Z``) or an implausible far-future timestamp can never
-freeze priming.
+sentinel (``1970-01-01T00:00:00Z``), a floating ``now + 5h`` placeholder on an unused
+100%-remaining bucket, or an implausible far-future timestamp can never freeze priming.
 """
 
 from __future__ import annotations
@@ -166,14 +166,18 @@ def _collect_buckets(
                     "weekly_resets_at": None,
                 },
             )
-            target_slots[f"{kind}_remaining"] = _parse_fraction(
-                entry.get("remaining_fraction")
-            )
-            target_slots[f"{kind}_resets_at"] = _parse_reset_time(
-                entry.get("reset_time"),
-                now=now,
-                validate_five_hour=(kind == "five_hour"),
-            )
+            remaining = _parse_fraction(entry.get("remaining_fraction"))
+            target_slots[f"{kind}_remaining"] = remaining
+            # An unopened 5-hour bucket reports either an epoch sentinel (3p-5h) or a
+            # floating now+5h reset_time with remaining_fraction == 1.0 (gemini-5h).
+            if kind == "five_hour" and remaining == 1.0:
+                target_slots[f"{kind}_resets_at"] = None
+            else:
+                target_slots[f"{kind}_resets_at"] = _parse_reset_time(
+                    entry.get("reset_time"),
+                    now=now,
+                    validate_five_hour=(kind == "five_hour"),
+                )
     result: dict[str, AgyBucketQuota] = {}
     for target_id, target_slots in slots.items():
         five_rem = target_slots["five_hour_remaining"]

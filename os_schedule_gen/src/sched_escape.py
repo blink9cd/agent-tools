@@ -43,6 +43,8 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _XML_CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f]")
 #: The variable a builder's ``path_value`` sets, which no extra environment may set again.
 _PATH_VARIABLE = "PATH"
+#: A valid POSIX environment variable name (used by systemd, cron, and CLI --env).
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: No extra environment: read-only, so the default every call shares can never be changed.
 NO_ENVIRONMENT: Mapping[str, str] = MappingProxyType({})
 #: The plist key that names the app an agent belongs to. System Settings' Login Items
@@ -74,7 +76,7 @@ def associated_entry(apps: Sequence[str]) -> dict[str, list[str]]:
 
 
 def is_bare_word(word: str) -> bool:
-    """True when *word* reads back unchanged unquoted in systemd, ``sh`` and Windows alike."""
+    """True when *word* reads back unchanged unquoted in systemd, ``sh``, and Windows alike."""
     return _BARE_WORD.fullmatch(word) is not None
 
 
@@ -82,7 +84,7 @@ def refuse_bad_name(name: str, *, what: str) -> None:
     """Raise ValueError unless *name* matches :data:`JOB_NAME`; *what* names the field."""
     if JOB_NAME.fullmatch(name) is None:
         raise ValueError(
-            f"{what} must be letters, digits, '.', '_' or '-', starting with a letter "
+            f"{what} must be letters, digits, '.', '_', or '-', starting with a letter "
             f"or digit: {name!r}"
         )
 
@@ -157,7 +159,7 @@ def refuse_bad_task_name(task_name: str) -> None:
     if head or not parts or not all(JOB_NAME.fullmatch(part) for part in parts):
         raise ValueError(
             "task_name must be a backslash, then backslash-separated segments of letters, "
-            f"digits, '.', '_' or '-', each starting with a letter or digit: {task_name!r}"
+            f"digits, '.', '_', or '-', each starting with a letter or digit: {task_name!r}"
         )
 
 
@@ -189,6 +191,51 @@ def launchd_environment(
     if _PATH_VARIABLE in environment:
         raise ValueError("the agent's PATH is path_value's; environment may not set it")
     return {**({_PATH_VARIABLE: path_value} if path_value else {}), **environment}
+
+
+def parse_env_pairs(pairs: Optional[Sequence[str]]) -> "dict[str, str] | str":
+    """Parse repeatable ``KEY=VAL`` entries or return a refusal message."""
+    env: dict[str, str] = {}
+    for pair in pairs or ():
+        key, sep, value = pair.partition("=")
+        if not sep:
+            return f"--env must be KEY=VAL: {pair!r}"
+        if ENV_NAME.fullmatch(key) is None:
+            return f"--env variable name is invalid: {key!r}"
+        if key == _PATH_VARIABLE:
+            return "--env may not set PATH; use --path-env instead"
+        if key in env:
+            return f"--env variable specified more than once: {key!r}"
+        env[key] = value
+    return env
+
+
+def validated_environment(
+    path_value: str, environment: Mapping[str, str]
+) -> "dict[str, str]":
+    """Merge *path_value* and *environment*, refusing PATH, bad names, and line breaks."""
+    merged = launchd_environment(path_value, environment)
+    for key, value in environment.items():
+        if ENV_NAME.fullmatch(key) is None:
+            raise ValueError(f"environment variable name is invalid: {key!r}")
+        refuse_line_breaks(**{f"environment[{key!r}]": value})
+    return merged
+
+
+def systemd_environment_lines(path_value: str, environment: Mapping[str, str]) -> str:
+    """Zero or more ``Environment=...`` lines for a systemd ``[Service]`` section."""
+    return "".join(
+        f"Environment={systemd_quote(f'{key}={value}', exec_word=False)}\n"
+        for key, value in validated_environment(path_value, environment).items()
+    )
+
+
+def cron_environment_prefix(path_value: str, environment: Mapping[str, str]) -> str:
+    """Inline ``KEY="val" `` prefix for a crontab command line."""
+    return "".join(
+        f"{key}={cron_quote(value)} "
+        for key, value in validated_environment(path_value, environment).items()
+    )
 
 
 def refuse_line_breaks(**values: str) -> None:

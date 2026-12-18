@@ -113,6 +113,39 @@ class MultiTargetTickTest(unittest.TestCase):
         self.assertEqual(tp.weekly_remaining, 0.65)
         self.assertTrue((self.state_dir / STATUS_HTML_FILENAME).is_file())
 
+    def test_full_gemini_bucket_with_floating_reset_triggers_print_and_confirms(
+        self,
+    ) -> None:
+        """A 100%-full gemini-5h bucket carrying a floating now+5h reset_time must prime."""
+        install_config(self.state_dir, enabled=("agy_gemini",))
+        floating_reset = FIXED_NOW + timedelta(hours=5)
+        opened_reset = FIXED_NOW + timedelta(hours=5, seconds=3)
+        initial_usage = agy_usage_json(
+            gemini_5h_rem=1.0,
+            gemini_5h_reset=floating_reset.isoformat(),
+            gemini_weekly_rem=0.50,
+        )
+        confirm_usage = agy_usage_json(
+            gemini_5h_rem=0.998,
+            gemini_5h_reset=opened_reset.isoformat(),
+            gemini_weekly_rem=0.50,
+        )
+        answers = {
+            (FAKE_AGY, "usage"): [(0, initial_usage, ""), (0, confirm_usage, "")],
+            (FAKE_AGY, "--print"): [(0, '{"result":"ok"}\n', "")],
+        }
+        code, commands, err = self._tick(answers)
+        self.assertEqual(code, EXIT_OK, err)
+        self.assertEqual(
+            [cmd[:2] for cmd in commands],
+            [[FAKE_AGY, "usage"], [FAKE_AGY, "--print"], [FAKE_AGY, "usage"]],
+        )
+        gemini = load_state(self.state_dir).targets["agy_gemini"]
+        self.assertEqual(gemini.window_ends_at, opened_reset)
+        self.assertEqual(gemini.window_end_source, "server")
+        self.assertEqual(gemini.last_ping_at, FIXED_NOW)
+        self.assertEqual(gemini.five_hour_remaining, 0.998)
+
     def test_open_gemini_skips_print_while_unopened_3p_acts_and_confirms(self) -> None:
         install_config(self.state_dir, enabled=("agy_gemini", "agy_3p"))
         initial_usage = agy_usage_json(
@@ -267,7 +300,9 @@ class MultiTargetTickTest(unittest.TestCase):
 
     def test_tick_target_filter_runs_only_selected_enabled_target(self) -> None:
         install_config(self.state_dir, enabled=("claude", "agy_gemini"))
-        usage = agy_usage_json(gemini_5h_reset=_GEMINI_RESET.isoformat())
+        usage = agy_usage_json(
+            gemini_5h_rem=0.95, gemini_5h_reset=_GEMINI_RESET.isoformat()
+        )
         code, commands, err = self._tick(
             {(FAKE_AGY, "usage"): [(0, usage, "")]}, "--target", "agy_gemini"
         )
@@ -359,6 +394,37 @@ class MultiTargetTickTest(unittest.TestCase):
         self.assertEqual(commands, [[FAKE_AGY, "usage", "--json"]])
         self.assertEqual(state_file.stat().st_mtime_ns, before_mtime)
         self.assertFalse(status_file.exists())
+
+    def test_estimated_window_at_full_fraction_skips_repeat_print(self) -> None:
+        """A recent priming ping whose follow-up stayed at 1.0 must not re-ping."""
+        install_config(self.state_dir, enabled=("agy_gemini",))
+        estimated_end = FIXED_NOW + timedelta(hours=4, minutes=55)
+        initial = TargetState(
+            window_ends_at=estimated_end,
+            window_end_source="estimated",
+            last_ping_at=FIXED_NOW - timedelta(minutes=5),
+            last_attempt_at=FIXED_NOW - timedelta(minutes=5),
+            last_outcome="ok",
+            consecutive_failures=0,
+            signed_out_since=None,
+            five_hour_remaining=1.0,
+            weekly_remaining=0.80,
+            weekly_resets_at=_WEEKLY_RESET,
+        )
+        save_state(self.state_dir, make_state(agy_gemini=initial))
+        usage = agy_usage_json(
+            gemini_5h_rem=1.0,
+            gemini_5h_reset=(FIXED_NOW + timedelta(hours=5)).isoformat(),
+            gemini_weekly_rem=0.79,
+            gemini_weekly_reset=_WEEKLY_RESET.isoformat(),
+        )
+        code, commands, err = self._tick({(FAKE_AGY, "usage"): [(0, usage, "")]})
+        self.assertEqual(code, EXIT_OK, err)
+        self.assertEqual(commands, [[FAKE_AGY, "usage", "--json"]])
+        gem = load_state(self.state_dir).targets["agy_gemini"]
+        self.assertEqual(gem.window_ends_at, estimated_end)
+        self.assertEqual(gem.window_end_source, "estimated")
+        self.assertEqual(gem.weekly_remaining, 0.79)
 
 
 if __name__ == "__main__":

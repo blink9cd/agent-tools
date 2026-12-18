@@ -1,4 +1,4 @@
-"""Tests that `status_html`'s inline A1 mark matches the tray's PrimerMark geometry."""
+"""Tests that `status_html`'s inline primer mark matches the tray's PrimerMark geometry."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from _cli_fakes import FIXED_NOW  # noqa: E402 - import follows the sys.path boo
 from state_store import EMPTY_STATE  # noqa: E402 - same bootstrap
 from status_html import render_status_html  # noqa: E402 - same bootstrap
 
-#: The tray's A1 geometry (PrimerMark.swift): center, arc radius, start angle and sweep on
+#: The tray's primer-mark geometry (PrimerMark.swift): center, arc radius, start angle, and sweep on
 #: the 24-unit y-down grid. The page's inline mark must match it point for point.
 _MARK_CENTER = 12.0
 _MARK_RADIUS = 9.0
@@ -29,7 +29,7 @@ _SPARK_PATH = 'd="M12 6.6 Q12 12 17.4 12 Q12 12 12 17.4 Q12 12 6.6 12 Q12 12 12 
 
 
 def _mark_point(degrees: float) -> tuple[float, float]:
-    """The point at *degrees* on the A1 arc, in the y-down grid PrimerMark.swift uses."""
+    """The point at *degrees* on the primer-mark arc, in the y-down grid PrimerMark.swift uses."""
     radians = math.radians(degrees)
     return (
         _MARK_CENTER + _MARK_RADIUS * math.cos(radians),
@@ -45,7 +45,7 @@ def _page() -> str:
 
 
 class MarkGeometryTest(unittest.TestCase):
-    """The inline A1 mark matches the tray's PrimerMark: opening in the upper right."""
+    """The inline primer mark matches the tray's PrimerMark: opening in the upper right."""
 
     def test_arc_endpoints_match_tray_geometry(self) -> None:
         match = _ARC_PATTERN.search(_page())

@@ -1,6 +1,6 @@
 """Retire a tray's earlier bundle folder, once its new bundle is installed and loaded.
 
-A tray whose layout once named its app without ``.app`` (``Fuzzwarden``) installed a
+A tray whose layout once named its app without ``.app`` (for example, ``ExampleTray``) installed a
 folder Finder and LaunchServices do not take for an app. Renaming `app_name` gives the
 next install a new folder, and leaves the old one beside it. `retire_bundles` removes
 each earlier folder an app names, but only when it is provably this app's: a real

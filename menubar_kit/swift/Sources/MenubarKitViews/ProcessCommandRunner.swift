@@ -15,6 +15,10 @@ import os
 /// The deadline, not end-of-file, ends the wait: a grandchild that inherited standard
 /// output can hold the pipe open after the command itself is gone, so the reader polls
 /// and gives up when told, and the whole process group is killed at the timeout.
+///
+/// `start` is `run` with a `CommandHandle` whose `cancel()` kills the group sooner. A
+/// canceled run reports `.exited(code: 128 + SIGKILL, ...)`; callers read cancellation from
+/// the handle's `isCanceled`, never from the outcome.
 @MainActor
 public final class ProcessCommandRunner: CommandRunner {
   /// The most standard output kept, in bytes; a status answer is a few hundred. Output past
@@ -40,14 +44,41 @@ public final class ProcessCommandRunner: CommandRunner {
     }
   }
 
-  /// Run `command` to its end or its timeout, blocking the calling thread for at most the
-  /// timeout, plus `graceSeconds` (one shared wait for both pipes), plus one second for each
-  /// of the two readers to stop.
-  nonisolated static func runBlocking(_ command: Command) -> CommandOutcome {
+  /// Run `command` as `run` does, and return a handle whose `cancel()` kills its process
+  /// group at once rather than at the timeout.
+  ///
+  /// `done` still fires exactly once. After a cancel the outcome is
+  /// `.exited(code: 128 + SIGKILL, ...)` with whatever output arrived; `CommandOutcome` has
+  /// no cancel flag, so read cancellation from the handle's `isCanceled`, which is already
+  /// true when `done` runs.
+  public func start(
+    _ command: Command, done: @escaping @MainActor @Sendable (CommandOutcome) -> Void
+  ) -> CommandHandle {
+    let handle = CommandHandle()
+    let flag = handle.flag
+    DispatchQueue.global(qos: .utility).async {
+      let outcome = Self.runBlocking(command, cancel: flag)
+      Task { @MainActor in done(outcome) }
+    }
+    return handle
+  }
+
+  /// How long one slice of a cancelable wait for the exit lasts, before the cancel flag is
+  /// read again: the most a cancel waits before its kill.
+  nonisolated static let cancelPollSeconds = 0.05
+
+  /// Run `command` to its end, its timeout, or a cancel through `cancel`, blocking the
+  /// calling thread for at most the timeout, plus `graceSeconds` (one shared wait for both
+  /// pipes), plus one second for each of the two readers to stop.
+  nonisolated static func runBlocking(
+    _ command: Command, cancel: CancelFlag? = nil
+  ) -> CommandOutcome {
     let spawned: SpawnedGroup
     do {
       spawned = try SpawnedGroup(command)
     } catch {
+      // The run ended before it began: close the flag, so a later cancel stays a no-op.
+      _ = cancel?.finish()
       return .couldNotStart(error.description)
     }
     let reader = OutputReader(descriptor: spawned.output, cap: maxOutputBytes, keep: .head)
@@ -61,7 +92,13 @@ public final class ProcessCommandRunner: CommandRunner {
       exited.signal()
     }.start()
     let deadline = DispatchTime.now() + command.timeoutSeconds
-    let inTime = exited.wait(timeout: deadline) == .success
+    let inTime = waitForExit(exited, until: deadline, cancel: cancel)
+    // From here a cancel is a no-op: either one already landed, and the run reports as
+    // canceled, or the run's own ending stands.
+    let canceled = cancel?.finish() ?? false
+    // The wait ends early on a cancel or the timeout, and either kills the group. A cancel
+    // that landed after an in-time exit kills nothing: the leader is already reaped, so its
+    // group id may have been reused. It still reports as canceled, agreeing with the flag.
     if !inTime { spawned.killGroup() }
     // After an exit, a stray child may still hold the pipe; after a kill, the reader needs
     // a moment to see the end. Either way the wait is bounded, and anything still in the
@@ -77,9 +114,26 @@ public final class ProcessCommandRunner: CommandRunner {
     }
     let output = reader.stop()
     let errorBytes = errorReader.stop()
+    let errorTail = CommandOutcome.errorTail(from: errorBytes)
+    // A cancel reports the kill it made, whatever the command's own status would have been.
+    if canceled { return .exited(code: 128 + SIGKILL, output: output, errorTail: errorTail) }
     guard inTime, let code = status.withLock({ $0 }) else { return .timedOut }
-    return .exited(
-      code: code, output: output, errorTail: CommandOutcome.errorTail(from: errorBytes))
+    return .exited(code: code, output: output, errorTail: errorTail)
+  }
+
+  /// Whether `exited` was signaled by `deadline`. With a `cancel` flag the wait runs in
+  /// `cancelPollSeconds` slices and also ends, false, once the flag is set; without one it is
+  /// a single wait.
+  nonisolated private static func waitForExit(
+    _ exited: DispatchSemaphore, until deadline: DispatchTime, cancel: CancelFlag?
+  ) -> Bool {
+    guard let cancel else { return exited.wait(timeout: deadline) == .success }
+    while !cancel.isCanceled {
+      let slice = min(deadline, .now() + cancelPollSeconds)
+      if exited.wait(timeout: slice) == .success { return true }
+      if DispatchTime.now() >= deadline { return false }
+    }
+    return false
   }
 }
 

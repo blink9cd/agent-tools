@@ -2,6 +2,34 @@
 
 Notable changes to this project, newest first.
 
+## 0.7.0 - 2026-12-17
+
+### Added
+
+- `usage_window_primer`: starts the tick agent through Toolkit Launcher when present in the
+  upstream checkout (keeping the direct form otherwise), and names the tray app bundle
+  identifier in the agent plist.
+- `usage_window_primer_menubar`: added an app icon with a pre-rendered
+  `usage_window_primer_menubar/icon/AppIcon.icns` beside its SVG drawings; `build` and
+  `install` reuse it automatically so Inkscape is only needed when regenerating the icon
+  from edited SVGs.
+- Bundled `menubar_kit`: added support for cancelable command runs via `CommandHandle` and
+  `ProcessCommandRunner.start(_:done:)`.
+- Bundled `os_schedule_gen`: exposes `--env KEY=VAL`, `--stdout`, automatic creation of
+  missing `--output-dir` directories, and hourly, interval, and multi-day schedules.
+
+### Changed
+
+- Bundled `os_schedule_gen`: raised the default run-time ceiling from 3 hours to 4 hours.
+
+### Fixed
+
+- `usage_window_primer`: treats full 5-hour `agy` buckets as unopened.
+
+### Documentation
+
+- Added a `signing.toml` configuration snippet to `README.md`.
+
 ## 0.6.0 - 2026-12-13
 
 ### Changed

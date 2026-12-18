@@ -40,6 +40,7 @@ from status_view import format_log_line
 from tick_probe import probe_while_signed_out
 from window_rules import (
     OUTCOME_WEEKLY_GUARDED,
+    SOURCE_ESTIMATED,
     SOURCE_SERVER,
     TickAction,
     apply_outcome,
@@ -172,6 +173,18 @@ def _tick_agy_target(
         return _TargetTickResult(
             after, after != before, False, None, "window already open"
         )
+
+    if (
+        before.window_end_source == SOURCE_ESTIMATED
+        and decide_tick(ctx.now, None, before.window_ends_at) is not TickAction.PING
+    ):
+        after = replace(
+            before,
+            five_hour_remaining=bucket.five_hour_remaining,
+            weekly_remaining=bucket.weekly_remaining,
+            weekly_resets_at=bucket.weekly_resets_at,
+        )
+        return _TargetTickResult(after, after != before, False, None, None)
 
     if is_weekly_guarded(bucket.weekly_remaining, tcfg.weekly_floor):
         assert bucket.weekly_remaining is not None

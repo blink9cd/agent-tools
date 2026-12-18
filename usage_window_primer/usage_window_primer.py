@@ -39,9 +39,10 @@ from headless_streams import missing_streams_opened
 from ping_output import OUTCOME_SIGNED_OUT
 from process_run import Runner, run_process
 from scheduler import AgentError, InstallRequest, SchedulerBackend
-from scheduler import default_state_dir, select_backend
+from scheduler import InstallRefused, LauncherProgram, live_launcher
+from scheduler import default_state_dir, live_tray_layout, select_backend
 from state_dir_guard import DefaultStateDir, effective_uid, ensure_private_dir
-from state_dir_guard import state_dir_problem, state_dir_text_problem
+from state_dir_guard import resolve_state_dir, state_dir_problem, state_dir_text_problem
 from state_store import (
     CONFIG_FILENAME,
     DEFAULT_PROMPT,
@@ -103,6 +104,10 @@ class Seams:
     err: TextIO | None = field(default_factory=lambda: sys.stderr)
     platform: str = sys.platform
     euid: Callable[[], int] = effective_uid
+    # The tray's layout.json, naming the app Login Items files the agent under.
+    tray_layout: Callable[[], Path | None] = live_tray_layout
+    # The Toolkit Launcher seam choosing the agent's program; None keeps the direct form.
+    launcher: Callable[[], LauncherProgram | None] = live_launcher
 
 
 @dataclass(frozen=True)
@@ -138,7 +143,8 @@ def build_parser(default_dir: Path) -> argparse.ArgumentParser:
             "--mode uninstall to stop.\n\n"
             "Exit codes: 0 success; 1 a ping failed, the scheduler did not confirm "
             "the job, or --mode status found a failure streak or signed-out target; "
-            "2 bad arguments, no install, or an unreadable config or state file."
+            "2 bad arguments, no install, an unreadable config or state file, or "
+            "a Toolkit Launcher present but not healthy."
         ),
     )
     parser.add_argument("--mode", required=True, choices=MODES, help="What to do.")
@@ -146,7 +152,7 @@ def build_parser(default_dir: Path) -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         default=DefaultStateDir(default_dir),
-        help="Directory holding config.json, state.json and the log.",
+        help="Directory holding config.json, state.json, and the log.",
     )
     parser.add_argument(
         "--enable",
@@ -239,13 +245,16 @@ def _refuse_unsafe_state_dir(state_dir: Path, seams: BoundSeams) -> bool:
     return problem is not None
 
 
-def _backend(seams: Seams) -> SchedulerBackend:
+def _backend(seams: Seams, *, for_install: bool = False) -> SchedulerBackend:
     """The scheduler backend this platform uses, wired to the injected seams."""
+    install_posix = for_install and seams.platform != "win32"
     return select_backend(
         seams.platform,
         run=seams.run,
         home=seams.home,
         environ=seams.environ,
+        tray_layout=seams.tray_layout() if install_posix else None,
+        launcher=seams.launcher() if install_posix else None,
     )
 
 
@@ -416,17 +425,17 @@ def run_install(args: argparse.Namespace, seams: BoundSeams) -> int:
             }
         )
         save_state(state_dir, effective_state)
-    backend = _backend(seams)
+    backend = _backend(seams, for_install=True)
     try:
         backend.install(
             InstallRequest(seams.python, seams.script, state_dir, args.poll_minutes)
         )
     except AgentError as exc:
         print(f"ERROR: {exc}", file=seams.err)
-        return EXIT_FAILED
+        return EXIT_USAGE if isinstance(exc, InstallRefused) else EXIT_FAILED
     write_status_html(state_dir, config, effective_state, now=seams.now())
     print(
-        f"Installed the {backend.label}: a tick every {args.poll_minutes} min, at wake "
+        f"Installed the {backend.label}: a tick every {args.poll_minutes} min, at wake, "
         f"and at login; state in {state_dir}",
         file=seams.out,
     )
@@ -458,12 +467,6 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace, BoundSeams], int]] = {
 }
 
 
-def _resolve_state_dir(chosen: Path) -> Path:
-    """Resolve *chosen*'s parent without following a symlink at *chosen* itself."""
-    expanded = chosen.expanduser()
-    return expanded.parent.resolve() / expanded.name
-
-
 def main(argv: list[str] | None = None, *, seams: Seams | None = None) -> int:
     """Parse the arguments and run the chosen mode. Returns the exit code."""
     stdio_utf8.force_utf8_streams(sys.stdout, sys.stderr)
@@ -477,7 +480,7 @@ def main(argv: list[str] | None = None, *, seams: Seams | None = None) -> int:
     problem = state_dir_text_problem(str(chosen))
     if problem is not None:
         parser.error(problem)
-    args.state_dir = _resolve_state_dir(chosen)
+    args.state_dir = resolve_state_dir(chosen)
     with missing_streams_opened(seams.out, seams.err, args.state_dir) as (out, err):
         return _HANDLERS[args.mode](args, bind_streams(seams, out, err))
 

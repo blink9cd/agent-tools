@@ -2,11 +2,10 @@
 
 Why this exists
 ---------------
-fuzzwarden's status page grew a generic half: a stylesheet cut into fragments, markup
-helpers that escape everything they are handed, tabs that switch with CSS alone, the time
-and age words, and an atomic private writer with a build record. sourcewarden's page needs
-the same shell, so it lives here once, and each page keeps only its own model and words.
-fuzzwarden's page is built from these exactly as it was before they moved, byte for byte.
+Provides the reusable shell for read-only status pages: a stylesheet cut into fragments,
+markup helpers that escape everything they are handed, tabs that switch with CSS alone,
+time and age words, and an atomic private writer with a build record. Each caller keeps
+only its own model, extra CSS rules, and wording.
 
 Entry point assumptions
 -----------------------

@@ -126,12 +126,12 @@ class SystemdUnitContentTests(unittest.TestCase):
         """
         self.assertIn(f"TimeoutStartSec={sa.RUN_TIME_LIMIT_SECONDS}", self.service)
 
-    def test_the_shared_ceiling_is_three_hours(self) -> None:
+    def test_the_shared_ceiling_is_four_hours(self) -> None:
         """The value itself, pinned: a sweep that runs every stage live under the read
-        trace takes most of two hours, and its read-map step still needs time left of
-        the limit, so the ceiling is three hours; two was too short."""
+        trace now nears three hours, and its read-map step still needs 1200 s left of
+        the limit, so the ceiling is four hours; three was too short."""
         self.assertEqual(
-            (sa.RUN_TIME_LIMIT_HOURS, sa.RUN_TIME_LIMIT_SECONDS), (3, 10800)
+            (sa.RUN_TIME_LIMIT_HOURS, sa.RUN_TIME_LIMIT_SECONDS), (4, 14400)
         )
 
     def test_the_timer_is_persistent_so_a_missed_week_still_runs(self) -> None:

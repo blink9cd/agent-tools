@@ -1,7 +1,7 @@
 """mk_agent: install's running confirmation and its launch-constraint read-back.
 
-Split from test_mk_agent.py for the file-length bar; it reuses that module's
-`AgentCase`, so every tool and launchd stay the `_mk_fixtures` fakes.
+Reuses `AgentCase` from `test_mk_agent.py`, so every tool and launchd stay the
+`_mk_fixtures` fakes.
 """
 
 from __future__ import annotations

@@ -23,15 +23,14 @@ words and builds the rest from here.
 
 ## Usage
 
-Import-only, with no CLI. A producer puts this folder on `sys.path` (fuzzwarden's
-`fz_libs` lookup does), then:
+Import-only, with no CLI. A producer puts this folder on `sys.path`, then:
 
 ```python
 import status_page_kit as kit
 
 style = kit.THEME + kit.SHELL + kit.TABS + kit.CARDS + kit.ITEMS + kit.TABLES
 style += kit.EXTRAS + kit.tab_rules(("overview", "leads")) + kit.NARROW
-page = kit.head("sourcewarden status", style) + "<body>\n" + body + "</body>\n</html>\n"
+page = kit.head("example status", style) + "<body>\n" + body + "</body>\n</html>\n"
 kit.replace_private(store, "status.html", page)
 kit.write_build_record(store, built, True, None)
 ```
@@ -67,11 +66,9 @@ folder and its parent, so an export never reads above its root), and puts its pr
 
 ## The style fragments
 
-Each fragment starts at its first rule and ends with a newline. The cut is fuzzwarden's:
-its own rules sit between some of these, so it rebuilds its style byte for byte as a
-leading newline, then `THEME`, `SHELL`, `TABS`, `CARDS`, its Now and Next cards, `ITEMS`,
-its coverage cards, `TABLES`, its big sparkline and Now states, `EXTRAS`, `tab_rules`, a
-newline, and `NARROW`. Another page concatenates the fragments it needs in this order,
+Each fragment starts at its first rule and ends with a newline. The fragments are split at
+points where a caller may want to insert custom rules (such as after `CARDS`, `ITEMS`, or
+`TABLES`). A page concatenates the fragments it needs in this order,
 with `NARROW` last.
 
 | Fragment | First rule | Last rule | Holds |
@@ -83,7 +80,7 @@ with `NARROW` last.
 | `ITEMS` | `.look` | `.item .when` | The item list `item` draws |
 | `TABLES` | `table` | `.tablecard` | The table card `table` draws, and the `.st` pill |
 | `EXTRAS` | `.st.off` | `.capped` | The muted pill, the ok item, the SVG `.bar`, the empty and capped notes |
-| `NARROW` | `@media (max-width: 48rem)` | its closing brace | The narrow-screen layout; its `.hero` selector is fuzzwarden's and matches nothing elsewhere |
+| `NARROW` | `@media (max-width: 48rem)` | its closing brace | The narrow-screen layout; its `.hero` selector applies only to pages that define a `.hero` grid container |
 
 No fragment holds `</style`; a test holds that.
 
@@ -91,8 +88,8 @@ No fragment holds `</style`; a test holds that.
 
 A health row, a list item, a table pill and a tab badge take their color from a class:
 `ok` green, `warn` amber, `bad` red, `info` muted, and `finding` blue. Blue marks
-something found, neither an error nor a warning: fuzzwarden's new findings and
-sourcewarden's believed leads. The finding rules sit beside the warn and bad ones in
+something found, neither an error nor a warning (for example, new findings or leads).
+The finding rules sit beside the warn and bad ones in
 `TABS` (`.finding .dot`, `.finding .state`, `.count.finding`), `ITEMS` (`.item.finding`,
 `.finding .kind`) and `TABLES` (`.st.finding`), so a page draws a finding by its class
 alone and defines no blue of its own.

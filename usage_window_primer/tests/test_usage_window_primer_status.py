@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import re
 import sys
@@ -20,7 +21,7 @@ from _cli_fakes import (  # noqa: E402 - import follows the sys.path bootstrap a
     make_state,
 )
 from _fakes import RunResult  # noqa: E402 - same bootstrap
-from launch_agent import ID_COMMAND, LAUNCHCTL  # noqa: E402 - same bootstrap
+from launch_agent import ID_COMMAND, LAUNCHCTL, LIVE_TRAY_LAYOUT  # noqa: E402 - same bootstrap
 from state_store import TargetState, save_state  # noqa: E402 - same bootstrap
 from status_view import format_local  # noqa: E402 - same bootstrap
 from window_rules import OUTCOME_WEEKLY_GUARDED  # noqa: E402 - same bootstrap
@@ -286,6 +287,25 @@ class ParserAndMainTest(unittest.TestCase):
         seams = Seams()
         self.assertLess(abs(seams.now() - datetime.now(UTC)), timedelta(seconds=5))
         self.assertIsNone(seams.which("usage_window_primer-no-such-command"))
+
+    def test_default_seams_name_the_live_tray_layout(self) -> None:
+        # Only the production seams read the tray's real layout.json.
+        self.assertEqual(Seams().tray_layout(), LIVE_TRAY_LAYOUT)
+
+    def test_backend_skips_install_seams_when_not_installing_posix(self) -> None:
+        from usage_window_primer import _backend
+
+        def forbid() -> object:
+            raise AssertionError("install-only seam must not be evaluated")
+
+        seams = dataclasses.replace(
+            Seams(home=Path("/opt/fake/home"), platform="darwin"),
+            tray_layout=forbid,  # type: ignore[arg-type]
+            launcher=forbid,  # type: ignore[arg-type]
+        )
+        _backend(seams)
+        win_seams = dataclasses.replace(seams, platform="win32")
+        _backend(win_seams, for_install=True)
 
     def test_help_shows_defaults_and_prerequisites(self) -> None:
         text = build_parser(Path("/opt/fake/state")).format_help()

@@ -58,10 +58,11 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_state_store_bounds.py": 6,
     "test_window_rules.py": 15,
     "test_ping_runner.py": 19,
-    "test_launch_agent.py": 22,
+    "test_launch_agent.py": 33,
+    "test_launcher_program.py": 22,
     "test_usage_window_primer_tick.py": 23,
     "test_usage_window_primer_multitarget_tick.py": 8,
-    "test_usage_window_primer_status.py": 14,
+    "test_usage_window_primer_status.py": 15,
     "test_usage_window_primer_install.py": 20,
     "test_usage_window_primer_set_target.py": 5,
     "test_usage_window_primer_render_status.py": 5,
@@ -69,7 +70,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_agy_output.py": 15,
     "test_agy_runner.py": 5,
     "test_status_view.py": 10,
-    "test_scheduler.py": 13,
+    "test_scheduler.py": 19,
     "test_task_agent.py": 31,
     "test_headless_streams.py": 5,
     "test_install_checks.py": 18,
@@ -120,6 +121,8 @@ class GroupedSuiteDiscoveryTest(unittest.TestCase):
         # here instead of silently dropping every grouped suite from the coverage run.
         loaded = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
         counts = _tests_by_file(loaded)
+        discovered = {path.name for path in _SUITE_DIR.glob("test_*.py")}
+        self.assertEqual(discovered, set(_MIN_TESTS_BY_FILE))
         for filename, floor in _MIN_TESTS_BY_FILE.items():
             with self.subTest(filename=filename):
                 self.assertGreaterEqual(counts.get(filename, 0), floor)

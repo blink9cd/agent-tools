@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Final, TextIO
 
 import app_host
@@ -21,6 +22,7 @@ import mk_bundle
 import mk_layout
 import mk_status
 import uwp_bundle
+import uwp_icon
 import uwp_install
 import uwp_layout
 import uwp_status
@@ -30,6 +32,10 @@ import uwp_switch
 EXIT_FAILED: Final = 1
 #: Exit code for a usage error, refusal, or switch failure.
 EXIT_CANNOT: Final = 2
+#: The modes that write or check the app icon's committed drawings; neither needs a host.
+ICON_MODES: Final = ("icon-write", "icon-check")
+#: The name the icon check's count line opens with.
+ICON_TOOL: Final = "usage-window-primer icons"
 _FAILURES: Final = (mk_bundle.BuildFailed, launchd_agent.LaunchdError, OSError)
 _REFUSALS: Final = (mk_bundle.Refused, mk_layout.LayoutError)
 
@@ -115,6 +121,27 @@ def _run_hosted(args: argparse.Namespace, host: app_host.Host, interpreter: str)
     return _status(host, args.format)
 
 
+def run_icons(write: bool, out: TextIO, folder: Path) -> int:
+    """`icon-write` rewrites both drawings under `folder`; `icon-check` compares them.
+
+    Check prints a STALE line for each drawing that is missing or differs from what
+    `uwp_icon` draws now, then the count, and exits 1 when any is stale.
+    """
+    if write:
+        for path in uwp_icon.write_all(folder):
+            print(f"wrote {path.name}", file=out)
+        return 0
+    behind = uwp_icon.stale(folder)
+    for path in behind:
+        print(f"STALE: {path.name}", file=out)
+    current = len(uwp_icon.drawings(folder)) - len(behind)
+    print(f"{ICON_TOOL}: {current} current, {len(behind)} stale", file=out)
+    if behind:
+        print("Run --mode icon-write and commit both drawings.", file=out)
+        return EXIT_FAILED
+    return 0
+
+
 def run_mode(
     args: argparse.Namespace, source: HostSource, *, interpreter: str, out: TextIO
 ) -> int:
@@ -122,6 +149,9 @@ def run_mode(
     if args.mode == "version":
         print(uwp_layout.load_layout().version, file=out)
         return 0
+    if args.mode in ICON_MODES:
+        # Looked up at call time, so a test can point it at a temporary folder.
+        return run_icons(args.mode == "icon-write", out, uwp_icon.ICON_DIR)
     if args.mode in ("switch", "enable", "disable"):
         return _run_switch(args, source)
     return _run_hosted(args, source(), interpreter)

@@ -25,16 +25,17 @@ uses them.
 
 The modules live in `src/`. A caller reaches them by importing `signed_app.py`, the front
 module beside it, which puts `src/` on `sys.path` and then the shared libraries those
-modules import (`bounded_run`, `launchd_agent`, and swift_gate's `src/`), each at one
-fixed place directly under the project root. `usage_window_primer_menubar` finds
+modules import (`bounded_run`, `launchd_agent`, swift_gate's `src/`, and `inkscape_locate`),
+each at one fixed place directly under the project root. `usage_window_primer_menubar` finds
 `signed_app.py` the same way, in the folder of that name at the root.
 
 | Module | What it holds |
 | --- | --- |
-| `app_host` | `Host`, every process-level fact a command reads (home, uid, pid, entry script, clocks, sleep, launchctl, the bounded tool runner, the two streams, and the fstab an app's installer may hand its agent's environment seam, None for none), so a test replaces each one; `tool_environment`, the untranslated, git-location-free environment for swift, codesign and git (swift_gate's one `git_environment`, under this name); `SYSTEM_TOOLS` and `system_tool_argv`, which pin a bare `codesign`, `sips` or `iconutil` to its `/usr/bin` path and `lsregister` to its LaunchServices framework path; `real_host`, this process's, with the fstab its app names, whose runner applies that pin. |
+| `app_host` | `Host`, every process-level fact a command reads (home, uid, pid, entry script, clocks, sleep, launchctl, the bounded tool runner, the two streams, and the fstab an app's installer may hand its agent's environment seam, None for none), so a test replaces each one; `tool_environment`, the untranslated, git-location-free environment for swift, codesign, and git (swift_gate's one `git_environment`, under this name); `SYSTEM_TOOLS` and `system_tool_argv`, which pin a bare `codesign`, `sips`, or `iconutil` to its `/usr/bin` path and `lsregister` to its LaunchServices framework path; `real_host`, this process's, with the fstab its app names, whose runner applies that pin. |
 | `app_bundle` | `Refused` (exit 2) and `BuildFailed` (exit 1); `BundleSpec`, the read-only names a bundle needs; `swift_build`, a release build into a scratch folder the caller made private, finding the product through `--show-bin-path`; `info_plist` and `MINIMUM_SYSTEM`, re-exported from `app_plist`; `assemble`, whose optional keyword `resources` (a mapping of a file name to the file to copy, empty by default) puts each file in `Contents/Resources/`, refusing a name that is not one plain file name, while with none the bundle has no Resources folder; `bundle_executable`, where the executable sits inside a bundle; `read_identity`, through swift_gate's reader, refusing a setting inside a checkout; `sign_bundle`, which signs then verifies strictly, after `require_signable_folder` refuses an output folder that is not a secure path and returns it resolved, signing at that resolved path, with the call `sign_argv` builds (see *Hardened runtime and entitlements*); `verify_argv`, which with an optional `requirement` also demands that requirement of the signer (`-R=<text>`; a valid signature that does not meet it exits `REQUIREMENT_UNMET_EXIT`); and `designated_requirement`, the signature's designated requirement as `codesign -d -r-` states it, for an app to record and demand later. It names the signing certificate, so it never appears in a message. |
 | `app_plist` | `info_plist`, the bundle's Info.plist, with the caller's Automation prompt, if any (an app that sends no Apple events passes none, and its bundle states no `NSAppleEventsUsageDescription`), the keyword `ui_element` (True by default, a menu-bar app; False, a regular Dock app, see *Dock apps*), and any `extra` keys merged last; `MINIMUM_SYSTEM`, the `LSMinimumSystemVersion` it writes, which must equal the package's platform floor. `app_bundle` re-exports both, so a caller reaching them there is unchanged. |
 | `app_install` | `make_private`, which makes a folder and its missing parents mode 0700 through descriptors, refusing a link, another user's folder, or one it cannot read; `swap_in`, the one-step bundle swap (an exchange through `exchange_paths`, after which an entry spelled otherwise, as a case-only rename leaves on a volume that ignores case, takes the exact name; or a plain rename for a first install); `same_entry`, which tells two paths apart by the entry they name (device and inode, never following a link), never by spelling; `sweep_stale_work`, which removes the `.staging-<pid>` and `.old-<pid>-<name>` work folders of installs whose process is gone, never a link or a file, warning on one it cannot remove; `refuse_linked_worktree`, which refuses an entry script in a linked git worktree. |
+| `app_icon` | `build_icns`, which produces `<out_dir>/AppIcon.icns` locally from an SVG: by default (`use_prebuilt=True`), if a sibling `AppIcon.icns` already sits beside `svg`, it is copied directly without invoking Inkscape, `sips`, or `iconutil` (delete that sibling file or call `build_icns(..., use_prebuilt=False)` to force a fresh render after editing the SVGs). Otherwise Inkscape (found by `inkscape_locate`, so the `INKSCAPE` override steers it) renders it once at `RENDER_PX` pixels, `sips` resizes that render to the sizes an iconset holds (`ICONSET`, Apple's names), and `iconutil` packs them. An optional `small_svg` is rendered once more, at the same size, and supplies the images of `SMALL_MAX_PX` pixels or fewer, where an icon's fine detail turns to noise; without one the main render feeds every size. Each step runs through the caller's run seam, bounded by `STEP_TIMEOUT_S`, and its output is confirmed before the next starts; one that fails, cannot run, times out, or writes nothing is `BuildFailed` naming the tool. An earlier `.icns` is removed first and the work folder is a temporary one inside `out_dir`, so only the new `.icns` is left. `ICNS_NAME` and `ICON_FILE_KEY` are the file name for `assemble`'s `resources` and the Info.plist's `CFBundleIconFile` value. `render_png` is that Inkscape step alone, for an image that is not an app icon: one SVG drawn once into a PNG `side` pixels square, through the same seam and checks, answering the PNG's path. |
 | `app_location` | `require_app_folder`, `register`, `unregister`, `agent_plists`, `agents_naming`, `retire_legacy`, `report_retirement`, `legacy_reason`, `Retirement`, `LSREGISTER_TIMEOUT_S`, and the retirement outcome constants `RETIRED`, `ABSENT`, `KEPT` (see *Where an app lives: app_location*). |
 
 ## Dock apps
@@ -51,7 +52,7 @@ plist stays byte for byte the same.
 ## What a caller supplies
 
 - **Names:** any object with read-only `bundle_id`, `display_name`, `executable`,
-  `version` and `app_name` satisfies `BundleSpec`; each app passes its layout.
+  `version`, and `app_name` satisfies `BundleSpec`; each app passes its layout.
 - **Words:** the Automation prompt, if the app sends Apple events, and every message that
   names the app, stay with the caller.
 - **Folders:** the package, the scratch folder (made private first, with `make_private`),
@@ -78,10 +79,10 @@ Apple nor the app's own team signed.
 
 - The signing identity is never printed: codesign's output is redacted with
   `swgate_signing.redact` before it reaches a `BuildFailed` message.
-- Every tool call is bounded (`SWIFT_TIMEOUT_S`, `CODESIGN_TIMEOUT_S` and `GIT_TIMEOUT_S`
+- Every tool call is bounded (`SWIFT_TIMEOUT_S`, `CODESIGN_TIMEOUT_S`, and `GIT_TIMEOUT_S`
   in `src/app_bundle.py`) and runs with `LC_ALL=C`, since git's "not a git repository" is
-  read as text. git's environment, its bound and the reading of that message are
-  swift_gate's (`git_environment`, `GIT_TIMEOUT_SECONDS` and `is_not_a_repository` in its
+  read as text. git's environment, its bound, and the reading of that message are
+  swift_gate's (`git_environment`, `GIT_TIMEOUT_SECONDS`, and `is_not_a_repository` in its
   `swgate_signing`), so the two libraries' git checks cannot drift apart.
 - No step follows a link it did not expect: `make_private` opens each level without
   following one, and `assemble` refuses a bundle that already exists. `assemble` makes
@@ -103,7 +104,7 @@ Apple nor the app's own team signed.
   ACLs are not read, so a folder open to the user only through its group is refused,
   for example `/Applications` (root:admin, 0775) or an external volume's root that is
   group-writable: choose another output folder there.
-- `codesign`, `sips` and `iconutil` run from `/usr/bin`, never from whichever copy comes
+- `codesign`, `sips`, and `iconutil` run from `/usr/bin`, never from whichever copy comes
   first on `PATH`: `app_icon` names `sips` and `iconutil` by that path in its argv, and
   `real_host`'s runner pins a bare `codesign` there, so a caller's argv and every fake
   still name it bare. `swift` and `git` stay `PATH` lookups. A caller with a runner of
@@ -137,11 +138,11 @@ leaves half a bundle at the old path.
 
 `test_signed_app.py` folds the suites in `tests/` into one run. `tests/_app_fixtures.py`
 holds the fakes every signed app's suites build on: `FakeClock`, `FakeLaunchd`,
-`FakeTools` (swift, codesign and git, scripted and logged), `IconTools` (inkscape, sips
-and iconutil, each writing the output it names) and `make_host_kit`, a host on a
-temporary home. One live test runs the real Inkscape, sips and iconutil on a two-line
+`FakeTools` (swift, codesign, and git, scripted and logged), `IconTools` (inkscape, sips,
+and iconutil, each writing the output it names), and `make_host_kit`, a host on a
+temporary home. One live test runs the real Inkscape, sips, and iconutil on a two-line
 SVG, in a temporary folder only, when all three are found; no other test reaches the
-real codesign, launchctl, swift, git repository or home folder. From the repository root:
+real codesign, launchctl, swift, git repository, or home folder. From the repository root:
 
 ```bash
 python signed_app/test_signed_app.py

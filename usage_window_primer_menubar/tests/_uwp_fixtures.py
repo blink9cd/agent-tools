@@ -3,7 +3,8 @@
 Nothing here reaches a real agent, `launchctl`, git, swift, codesign, or the real home
 folder: `make_kit` builds the menu-bar kit's fake host (`_mk_fixtures`, over signed_app's
 fakes) on a temporary home, with an invented checkout holding this folder's entry script,
-its `app/` package folder, and the sibling `usage_window_primer/usage_window_primer.py`.
+its `app/` package folder, and the sibling `usage_window_primer/usage_window_primer.py`; inkscape, sips, and
+iconutil answer through signed_app's `IconTools` fake.
 
 Entry point assumptions: imported by the suites in this folder; puts the tray's folder,
 its `src/`, and the shared libraries on `sys.path` so any suite can also run alone.
@@ -13,10 +14,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 _FOLDER = Path(__file__).resolve().parents[1]
 if str(_FOLDER) not in sys.path:
@@ -38,6 +41,7 @@ if _KIT_TESTS not in sys.path:
     sys.path.insert(0, _KIT_TESTS)
 
 import _mk_fixtures as mkfx  # noqa: E402 - after the kit tests path insert
+from _app_fixtures import IconTools  # noqa: E402 - on sys.path once _mk_fixtures is imported
 
 #: The entry script's place in the invented checkout, as it sits in this tree.
 SCRIPT = "usage_window_primer_menubar/menubar.py"
@@ -52,6 +56,8 @@ class Kit(mkfx.Kit):
     """The kit's fake host over the tray's real layout, with an invented interpreter."""
 
     python: Path = Path()
+    #: inkscape, sips and iconutil's fake, in front of the kit's other tools.
+    icon_tools: IconTools | None = None
 
     @property
     def primer_script(self) -> Path:
@@ -105,5 +111,13 @@ def make_kit(test: unittest.TestCase) -> Kit:
     mkfx.touch(base.host.script)
     mkfx.touch(kit.primer_script)
     mkfx._answer_print_with_text(kit)  # noqa: SLF001 - the kit's own seam, shared on purpose
-    kit.host = dataclasses.replace(kit.host, uid=base.home.lstat().st_uid)
+    # inkscape, sips and iconutil are answered here, so no test renders anything real;
+    # INKSCAPE names an invented path, so the inkscape lookup never reads the real host.
+    kit.icon_tools = IconTools(kit.host.run)
+    kit.host = dataclasses.replace(
+        kit.host, run=kit.icon_tools.run, uid=base.home.lstat().st_uid
+    )
+    patched = mock.patch.dict(os.environ, {"INKSCAPE": "/opt/example/inkscape"})
+    patched.start()
+    test.addCleanup(patched.stop)
     return kit

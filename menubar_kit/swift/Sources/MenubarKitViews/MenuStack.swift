@@ -19,7 +19,7 @@ public enum MenuLayout {
   public static let stackVerticalPadding: CGFloat = 4
   /// The gap between a section's heading and rows, as health and status rows sit.
   public static let sectionRowSpacing: CGFloat = 4
-  /// The tighter gap crashwarden's waiting rows sat at, in a section with no inset.
+  /// The tighter gap for compact waiting rows, in a section with no inset.
   public static let tightRowSpacing: CGFloat = 2
   /// A standard section's own inset above its heading and below its last row.
   public static let sectionVerticalPadding: CGFloat = 2
@@ -64,8 +64,7 @@ public enum SectionRows: Sendable, Equatable {
   /// Health and status rows: `sectionRowSpacing` apart, the section inset
   /// `sectionVerticalPadding` above and below.
   case standard
-  /// Crashwarden's waiting rows: `tightRowSpacing` apart, with no inset of the section's own,
-  /// matching that menu before the trays shared one frame.
+  /// Compact waiting rows: `tightRowSpacing` apart, with no inset of the section's own.
   case tight
 
   /// The gap between the heading and each row.
@@ -98,7 +97,7 @@ public struct MenuSection<Content: View>: View {
   private let content: Content
 
   /// A section headed `header` holding `content`, its rows set `.standard` (health and
-  /// status) or `.tight` (crashwarden's waiting rows). `isEmpty` says the section has no
+  /// status) or `.tight` (compact waiting rows). `isEmpty` says the section has no
   /// rows to show, and `whenEmpty` what it shows then; both are required, so no section
   /// can be built without answering it.
   public init(
@@ -134,7 +133,7 @@ public struct MenuSection<Content: View>: View {
 }
 
 /// An unheaded group of action rows: a bare divider in the outer stack, then the rows
-/// straight in that stack, `stackSpacing` apart, as crashwarden's actions sat.
+/// straight in that stack, `stackSpacing` apart.
 public struct MenuGroup<Content: View>: View {
   private let content: Content
 

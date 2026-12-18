@@ -25,6 +25,21 @@ then confirms the load by reading it back from launchd. Uninstall removes the pl
 after launchd confirms the agent is gone, so a failed read-back leaves the plist in place
 for a retry; the state directory is always kept.
 
+The plist also names the tray app in `AssociatedBundleIdentifiers`. macOS Login Items
+honors that key only when the agent's program is code-signed with the same Team ID as the
+app it names, so it lists the agent under `Usage Window Primer.app` only when the agent
+starts through the team-signed Toolkit Launcher (below); in the direct form the program is
+an ad-hoc-signed interpreter with no Team ID, and Login Items lists the agent under
+"Unknown Developer". Install reads the bundle ID from the tray's own `layout.json` (the
+sibling `usage_window_primer_menubar` project), its single source. Without that file, as
+on Windows or in an export without the tray, the plist has no such key; a layout that is
+present but unreadable or lacks a `bundle_id` fails the install before the plist is
+written (though after `config.json` and, when `--last-run` is given, `state.json` are
+recorded).
+Login Items picks an agent's parent only when it first records the agent, so an agent
+already listed under "Unknown Developer" moves only after its plist is removed
+(`--mode uninstall`), the Mac restarts, and install runs again.
+
 Rejected for the tick, and why:
 
 - **A fixed grid of ping times:** 5 does not divide 24, so no grid is stable across days,
@@ -35,6 +50,29 @@ Rejected for the tick, and why:
   usage from other devices, and a second-hand proxy for a value the ping returns directly.
 - **A desktop-app scheduled task:** each run is a full agent session, far heavier than one
   headless call, and it runs only while the app is open.
+
+### The tick agent through Toolkit Launcher
+
+When the optional Toolkit Launcher is present, install chooses the agent's program
+(the launcher documentation lives in the upstream repository, outside this export),
+through `src/uwp_launcher.py`,
+which finds the launcher's client in the same checkout by location only:
+
+| The launcher in this checkout | The agent's `ProgramArguments` |
+| --- | --- |
+| Absent (no client, as in the published export, or no launcher CLI), or not macOS | The direct form, as before: `[python, <checkout>/.../usage_window_primer.py, --mode, tick, --state-dir, <state>]` |
+| Present, and its `locate` answers healthy | The launcher form: `[<launcher>, --python, <venv>/bin/python, --script, <checkout>/.../usage_window_primer.py, --, --mode, tick, --state-dir, <state>]` |
+| Present, but not healthy | No plist is written: one `ERROR: Toolkit Launcher is present but not healthy (<why>); <fix>` line, exit 2 |
+
+In the launcher form the interpreter is the virtual environment's `<venv>/bin/python`,
+whatever spelling ran install, because the launcher matches its allowlist
+(`usage_window_primer.py` is in Toolkit Launcher's) by exact string. The fix the refusal
+names is the launcher's own `install`, or, when its allowlist refused the pair, a re-run
+with `<venv>/bin/python` from the checkout the launcher was installed from. A script added
+to the allowlist after the launcher was last installed is refused the same way: install
+the launcher again first, then the primer. Unlike the exit-1 refusals below, this one
+comes before the plist is written (though after `config.json` is recorded), so an agent
+already loaded keeps running its old plist.
 
 ## Usage
 
@@ -63,8 +101,9 @@ its window would hold every tick back until five hours after that moment.
 Install records `config.json` (and `state.json`, when `--last-run` is given) before it
 loads the agent, because `RunAtLoad` fires a tick the moment the agent loads and that tick
 reads those files. So a refused install (exit 1) leaves behind the new `config.json`, the
-new plist (which launchd loads at the next login), and, without `--last-run`, the
-existing `state.json`. Re-running `--mode install` is the remedy; `--mode uninstall`
+new plist when the failure occurs during load or read-back (which launchd loads at the
+next login; a malformed tray `layout.json` fails before writing the plist), and, without
+`--last-run`, the existing `state.json`. Re-running `--mode install` is the remedy; `--mode uninstall`
 removes the plist.
 
 Check it, toggle a target without reloading the scheduler, render the HTML status page,
@@ -310,10 +349,13 @@ The window end is read from the ping's own `rate_limit_event`, so a window opene
 another device is still timed correctly.
 
 For `agy_gemini` and `agy_3p`, the tick first runs one shared zero-cost `agy usage --json`
-query to read both buckets' 5-hour and weekly quota. If a bucket's `reset_time` is already
-in the future, no prompt is sent; if its weekly remaining fraction is at or below
-`--weekly-floor`, the tick records `weekly_guarded` and skips priming. Otherwise it sends
-one short headless prompt:
+query to read both buckets' 5-hour and weekly quota. If a bucket's 5-hour `reset_time` is
+already in the future and its `remaining_fraction` is not `1.0` (an unused bucket may
+report a floating `now + 5h` placeholder at `1.0`; if `remaining_fraction` is absent or
+malformed, a valid future `reset_time` is still trusted to avoid redundant priming), no
+prompt is sent; if its weekly
+remaining fraction is at or below `--weekly-floor`, the tick records `weekly_guarded` and
+skips priming. Otherwise it sends one short headless prompt:
 
 ```bash
 agy --print "$PROMPT" --model "$MODEL" --disable-slash-commands --output-format json --print-timeout 110s
@@ -336,13 +378,9 @@ prints them as `last attempt`. What else it records depends on the outcome:
 | `signed_out` | `signed_out_since`, resetting `consecutive_failures` to `0`, while keeping the last success and window end unchanged; later ticks probe `claude auth status` (or `agy usage --json`) instead of pinging until signed in again |
 | `weekly_guarded` | Records the observed 5h and weekly quota without pinging or incrementing `consecutive_failures` when `weekly_remaining <= weekly_floor` |
 
-When any selected enabled target is `agy_gemini` or `agy_3p`, one shared zero-cost
-`agy usage --json` call serves both targets. A target whose server `reset_time` is still
-in the future skips `agy --print` and resets `consecutive_failures` to `0`; a target at
-or below `weekly_floor` records `weekly_guarded`; otherwise the tick runs `agy --print`
-and follows up with `agy usage --json` to confirm the authoritative `reset_time` (falling
-back to `estimated` only if the follow-up read fails or has not updated yet). Targets run
-continue-on-error so one failing target never blocks others in the same tick.
+Skipping `agy --print` when a bucket's 5-hour window is already open (as described under
+*The ping* above) also resets `consecutive_failures` to `0`. Targets run continue-on-error
+so one failing target never blocks others in the same tick.
 
 A reported window end is believed only when it falls after the ping and at most 5 hours
 and 15 minutes later: the window cannot end before the ping that found it running, nor
@@ -403,7 +441,8 @@ A failed ping's detail is built from the evidence the ping left:
   or that install cannot create, no install yet, a tick on Windows whose `config.json`
   records a `.cmd` or `.bat` shim, or an unreadable `config.json` / `state.json`, a
   control character in one of its text fields included (the run that reports it leaves
-  the file untouched).
+  the file untouched), or, for `--mode install`, a Toolkit Launcher present but not
+  healthy (see *The tick agent through Toolkit Launcher*).
 
 ## Running the tests
 
