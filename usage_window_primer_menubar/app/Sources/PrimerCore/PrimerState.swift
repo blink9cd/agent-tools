@@ -4,18 +4,15 @@ import Foundation
 public struct TargetDescriptor: Equatable, Sendable {
   /// Stable target identifier used in `config.json`, `state.json`, and CLI `--target`.
   public let id: String
-  /// Short label shown in the compact menu status rows.
-  public let statusLabel: String
-  /// Full label shown in the Settings toggle list.
-  public let settingsLabel: String
+  /// Built-in name, shown until a usage read gives a better one.
+  public let displayName: String
   /// Default model name when synthesizing a disabled target config.
   public let defaultModel: String
 
   /// Create a target descriptor.
-  public init(id: String, statusLabel: String, settingsLabel: String, defaultModel: String) {
+  public init(id: String, displayName: String, defaultModel: String) {
     self.id = id
-    self.statusLabel = statusLabel
-    self.settingsLabel = settingsLabel
+    self.displayName = displayName
     self.defaultModel = defaultModel
   }
 }
@@ -24,21 +21,17 @@ public struct TargetDescriptor: Equatable, Sendable {
 public enum PrimerTargets {
   /// Target ID for Claude CLI.
   public static let claude = "claude"
-  /// Target ID for Antigravity Gemini (5h).
+  /// Target ID for Antigravity's Gemini quota.
   public static let agyGemini = "agy_gemini"
-  /// Target ID for Antigravity 3P (5h).
+  /// Target ID for Antigravity's quota for every other model.
   public static let agy3P = "agy_3p"
 
   /// All supported targets in canonical display order.
   public static let all: [TargetDescriptor] = [
+    TargetDescriptor(id: claude, displayName: "Claude", defaultModel: "haiku"),
+    TargetDescriptor(id: agyGemini, displayName: "Gemini", defaultModel: "gemini-4-hydrogen-low"),
     TargetDescriptor(
-      id: claude, statusLabel: "Claude", settingsLabel: "Claude CLI", defaultModel: "haiku"),
-    TargetDescriptor(
-      id: agyGemini, statusLabel: "Gemini 5h", settingsLabel: "Antigravity Gemini (5h)",
-      defaultModel: "gemini-4-hydrogen-low"),
-    TargetDescriptor(
-      id: agy3P, statusLabel: "3P 5h", settingsLabel: "Antigravity 3P (5h)",
-      defaultModel: "claude-sonnet-5-5-low"),
+      id: agy3P, displayName: "Antigravity other models", defaultModel: "claude-sonnet-5-5-low"),
   ]
 
   /// Set of known target identifiers.
@@ -68,6 +61,60 @@ public enum ISOInstant {
   public static func instant(_ text: String) -> Date? {
     (try? Date(text, strategy: fractional)) ?? (try? Date(text, strategy: .iso8601))
   }
+
+  /// Naive local ISO 8601 formats matching Python's `parse_user_datetime`.
+  private static let localFormats = [
+    "yyyy-MM-dd'T'HH:mm:ss",
+    "yyyy-MM-dd'T'HH:mm",
+    "yyyy-MM-dd HH:mm:ss",
+    "yyyy-MM-dd HH:mm",
+    "yyyy-MM-dd",
+  ]
+  /// Lower and upper bounds matching `store_fields.py` (2-day margin from datetime limits).
+  static let supportedRange =
+    Date(timeIntervalSince1970: -62_135_424_000)..<Date(timeIntervalSince1970: 253_402_128_000)
+
+  /// Parse a user-entered ISO 8601 timestamp: offset-bearing or naive local in `timeZone`.
+  public static func userInstant(_ text: String, timeZone: TimeZone = .current) -> Date? {
+    if let withOffset = instant(text) {
+      return supportedRange.contains(withOffset) ? withOffset : nil
+    }
+    let split = splitLocalFraction(text)
+    let base = split?.base ?? text
+    let fraction = split?.seconds ?? 0
+    let formats =
+      split == nil ? localFormats : ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"]
+    let calendar = Calendar(identifier: .gregorian)
+    let locale = Locale(identifier: "en_US_POSIX")
+    for pattern in formats {
+      let formatter = DateFormatter()
+      formatter.calendar = calendar
+      formatter.locale = locale
+      formatter.timeZone = timeZone
+      formatter.isLenient = false
+      formatter.dateFormat = pattern
+      if let date = formatter.date(from: base), formatter.string(from: date) == base {
+        let exact = date.addingTimeInterval(fraction)
+        return supportedRange.contains(exact) ? exact : nil
+      }
+    }
+    return nil
+  }
+
+  /// Split a naive local timestamp ending in `.` and 1 to 6 ASCII fractional-second digits.
+  private static func splitLocalFraction(
+    _ text: String
+  ) -> (base: String, seconds: TimeInterval)? {
+    guard let dot = text.lastIndex(of: ".") else { return nil }
+    let digits = text[text.index(after: dot)...]
+    guard (1...6).contains(digits.count),
+      digits.unicodeScalars.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+      let seconds = Double("0.\(digits)")
+    else {
+      return nil
+    }
+    return (String(text[..<dot]), seconds)
+  }
 }
 
 /// Decoded per-target state inside `state.json`.
@@ -95,6 +142,14 @@ public struct TargetStateSnapshot: Equatable, Sendable {
   public let weeklyRemaining: Double?
   /// When the weekly quota resets, if reported by the target.
   public let weeklyResetsAt: Date?
+  /// The target's last usage read, or nil when it has never been read.
+  public internal(set) var usage: UsageSnapshot?
+  /// When the current run of slow pings began, or nil when the last one was not slow.
+  public let slowSince: Date?
+  /// Where the hour slow pings may last is counted from, after a gap in checking.
+  public internal(set) var slowCountedFrom: Date?
+  /// When the current run of failed pings began, or nil without one or in an older file.
+  public let failingSince: Date?
 
   /// Construct a target state snapshot directly.
   public init(
@@ -107,7 +162,11 @@ public struct TargetStateSnapshot: Equatable, Sendable {
     signedOutSince: Date? = nil,
     fiveHourRemaining: Double? = nil,
     weeklyRemaining: Double? = nil,
-    weeklyResetsAt: Date? = nil
+    weeklyResetsAt: Date? = nil,
+    usage: UsageSnapshot? = nil,
+    slowSince: Date? = nil,
+    slowCountedFrom: Date? = nil,
+    failingSince: Date? = nil
   ) {
     self.windowEndsAt = windowEndsAt
     self.windowEndSource = windowEndSource
@@ -119,6 +178,10 @@ public struct TargetStateSnapshot: Equatable, Sendable {
     self.fiveHourRemaining = fiveHourRemaining
     self.weeklyRemaining = weeklyRemaining
     self.weeklyResetsAt = weeklyResetsAt
+    self.usage = usage
+    self.slowSince = slowSince
+    self.slowCountedFrom = slowCountedFrom
+    self.failingSince = failingSince
   }
 }
 
@@ -155,7 +218,10 @@ public struct PrimerStateSnapshot: Equatable, Sendable {
   }
 
   private static func decode(_ data: Data) -> StateLoad<PrimerStateSnapshot> {
-    guard let probe = try? JSONDecoder().decode(FormatProbe.self, from: data) else {
+    guard ConfigRules.isPlainText(data), !ConfigRules.hasTrailingComma(data),
+      hasWholeStateIntegers(data),
+      let probe = try? JSONDecoder().decode(FormatProbe.self, from: data)
+    else {
       return .unreadable("state file malformed")
     }
     if probe.format == nil || probe.format == 1 {
@@ -165,6 +231,42 @@ public struct PrimerStateSnapshot: Equatable, Sendable {
       return .unreadable("state file malformed")
     }
     return decodeV2(data)
+  }
+
+  /// Reject float (for example `2.0`) and boolean JSON values for integer fields.
+  private static func hasWholeStateIntegers(_ data: Data) -> Bool {
+    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return false
+    }
+    if let rawFormat = object["format"], !(rawFormat is NSNull), !isWholeInt(rawFormat) {
+      return false
+    }
+    let format = (object["format"] as? NSNumber)?.intValue
+    if format == nil || format == 1 {
+      guard let rawFailures = object["consecutive_failures"], isWholeInt(rawFailures) else {
+        return false
+      }
+      return true
+    }
+    guard format == schemaVersion, let targets = object["targets"] as? [String: Any] else {
+      return true
+    }
+    return targets.values.allSatisfy { entry in
+      guard let dict = entry as? [String: Any],
+        let rawFailures = dict["consecutive_failures"]
+      else {
+        return false
+      }
+      return isWholeInt(rawFailures)
+    }
+  }
+
+  private static func isWholeInt(_ value: Any) -> Bool {
+    guard let number = value as? NSNumber,
+      CFGetTypeID(number) != CFBooleanGetTypeID(),
+      !CFNumberIsFloatType(number)
+    else { return false }
+    return true
   }
 
   private static func decodeV1(_ data: Data) -> StateLoad<PrimerStateSnapshot> {
@@ -207,7 +309,11 @@ public struct PrimerStateSnapshot: Equatable, Sendable {
       let lastPingAt = parseOptionalDate(raw.lastPingAt),
       let lastAttemptAt = parseOptionalDate(raw.lastAttemptAt),
       let signedOutSince = parseOptionalDate(raw.signedOutSince),
-      let weeklyResetsAt = parseOptionalDate(raw.weeklyResetsAt)
+      let weeklyResetsAt = parseOptionalDate(raw.weeklyResetsAt),
+      let usage = parseOptionalUsage(raw.usage),
+      let slowSince = parseOptionalDate(raw.slowSince),
+      let slowCountedFrom = parseOptionalDate(raw.slowCountedFrom),
+      let failingSince = parseOptionalDate(raw.failingSince)
     else {
       return nil
     }
@@ -221,7 +327,11 @@ public struct PrimerStateSnapshot: Equatable, Sendable {
       signedOutSince: signedOutSince,
       fiveHourRemaining: raw.fiveHourRemaining,
       weeklyRemaining: raw.weeklyRemaining,
-      weeklyResetsAt: weeklyResetsAt)
+      weeklyResetsAt: weeklyResetsAt,
+      usage: usage,
+      slowSince: slowSince,
+      slowCountedFrom: slowCountedFrom,
+      failingSince: failingSince)
   }
 }
 
@@ -244,6 +354,10 @@ private struct RawTargetState: Decodable {
   let fiveHourRemaining: Double?
   let weeklyRemaining: Double?
   let weeklyResetsAt: String?
+  let usage: RawUsage?
+  let slowSince: String?
+  let slowCountedFrom: String?
+  let failingSince: String?
 
   private enum CodingKeys: String, CodingKey {
     case windowEndsAt = "window_ends_at"
@@ -256,6 +370,18 @@ private struct RawTargetState: Decodable {
     case fiveHourRemaining = "five_hour_remaining"
     case weeklyRemaining = "weekly_remaining"
     case weeklyResetsAt = "weekly_resets_at"
+    case slowSince = "slow_since"
+    case slowCountedFrom = "slow_counted_from"
+    case failingSince = "failing_since"
+    case usage
+  }
+}
+
+extension StateLoad<PrimerStateSnapshot> {
+  /// `targetID`'s state, empty when nothing has been recorded for it.
+  func target(_ targetID: String) -> TargetStateSnapshot {
+    guard case .loaded(let snapshot) = self else { return .empty }
+    return snapshot.targets[targetID] ?? .empty
   }
 }
 
@@ -263,7 +389,9 @@ private struct RawTargetState: Decodable {
 /// `nil` when a non-nil string fails to parse.
 func parseOptionalDate(_ text: String?) -> Date?? {
   guard let text else { return .some(nil) }
-  guard let date = ISOInstant.instant(text) else { return nil }
+  guard let date = ISOInstant.instant(text), ISOInstant.supportedRange.contains(date) else {
+    return nil
+  }
   return .some(date)
 }
 

@@ -23,7 +23,6 @@ from state_store import (  # noqa: E402 - import follows the sys.path bootstrap 
     EMPTY_TARGET_STATE,
     LOG_FILENAME,
     STATE_FILENAME,
-    TARGET_DISPLAY_NAMES,
     TARGET_IDS,
     PrimerConfig,
     PrimerState,
@@ -132,10 +131,6 @@ class StateStoreTest(unittest.TestCase):
 
     def test_constants_match_v2_target_catalog(self) -> None:
         self.assertEqual(TARGET_IDS, ("claude", "agy_gemini", "agy_3p"))
-        self.assertEqual(
-            TARGET_DISPLAY_NAMES,
-            {"claude": "Claude CLI", "agy_gemini": "Gemini 5h", "agy_3p": "3P 5h"},
-        )
         self.assertEqual(
             DEFAULT_MODELS,
             {

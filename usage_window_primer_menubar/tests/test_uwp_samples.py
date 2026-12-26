@@ -13,18 +13,39 @@ _SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 _TARGET_IDS = {"claude", "agy_gemini", "agy_3p"}
 _STATE_TARGET_KEYS = {
     "consecutive_failures",
+    "failing_since",
     "five_hour_remaining",
     "last_attempt_at",
     "last_outcome",
     "last_ping_at",
     "signed_out_since",
+    "slow_counted_from",
+    "slow_since",
+    "usage",
     "weekly_remaining",
     "weekly_resets_at",
     "window_end_source",
     "window_ends_at",
 }
 _CONFIG_KEYS = {"format", "poll_minutes", "start", "targets"}
-_CONFIG_TARGET_KEYS = {"binary_path", "enabled", "model", "prompt", "weekly_floor"}
+_CONFIG_TARGET_KEYS = {
+    "binary_path",
+    "enabled",
+    "model",
+    "prompt",
+    "show_usage",
+    "weekly_floor",
+}
+_USAGE_KEYS = {
+    "checked_at",
+    "display_name",
+    "limits",
+    "read_at",
+    "slow_counted_from",
+    "slow_since",
+    "status",
+}
+_LIMIT_KEYS = {"kind", "label", "remaining", "resets_at"}
 
 
 class SamplesTest(unittest.TestCase):
@@ -50,6 +71,18 @@ class SamplesTest(unittest.TestCase):
         self.assertEqual(gemini["five_hour_remaining"], 0.96)
         self.assertEqual(gemini["weekly_remaining"], 0.88)
 
+    def test_sample_usage_covers_a_good_a_slow_and_a_signed_out_read(self) -> None:
+        doc = json.loads((_SAMPLES / "state.json").read_text(encoding="utf-8"))
+        usages = {name: target["usage"] for name, target in doc["targets"].items()}
+        for usage in usages.values():
+            self.assertEqual(set(usage), _USAGE_KEYS)
+            for limit in usage["limits"]:
+                self.assertEqual(set(limit), _LIMIT_KEYS)
+        self.assertEqual(
+            {name: usage["status"] for name, usage in usages.items()},
+            {"claude": "signed_out", "agy_gemini": "ok", "agy_3p": "timed_out"},
+        )
+
     def test_sample_config_has_expected_keys_and_types(self) -> None:
         doc = json.loads((_SAMPLES / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(set(doc), _CONFIG_KEYS)
@@ -60,6 +93,7 @@ class SamplesTest(unittest.TestCase):
         for target in doc["targets"].values():
             self.assertEqual(set(target), _CONFIG_TARGET_KEYS)
             self.assertIsInstance(target["enabled"], bool)
+            self.assertIsInstance(target["show_usage"], bool)
             self.assertIsInstance(target["model"], str)
 
     def test_sample_readme_exists_and_mentions_version_mode(self) -> None:

@@ -51,10 +51,29 @@ class UsageError(Exception):
 
 def check_pairing(args: argparse.Namespace) -> None:
     """Refuse options paired with the wrong mode or missing mode-required options."""
+    portable_formula = getattr(args, "portable_formula", None)
+    secure_timestamp = bool(getattr(args, "secure_timestamp", False))
+    notarize_profile = getattr(args, "notarize_profile", None)
+    signing_config = getattr(args, "signing_config", None)
     if args.mode == "build" and args.out_dir is None:
         raise UsageError("--mode build needs --out-dir")
-    if args.mode != "build" and (args.out_dir is not None or args.sign is not None):
-        raise UsageError("--out-dir and --sign/--no-sign are for --mode build only")
+    if args.mode != "build" and (
+        args.out_dir is not None
+        or args.sign is not None
+        or portable_formula is not None
+        or secure_timestamp
+        or notarize_profile is not None
+        or signing_config is not None
+    ):
+        raise UsageError(
+            "--out-dir, --sign/--no-sign, --portable-formula, --secure-timestamp, "
+            "--notarize-profile, and --signing-config are for --mode build only"
+        )
+    if args.mode == "build" and notarize_profile is not None:
+        if args.sign is False or not secure_timestamp:
+            raise UsageError(
+                "--notarize-profile requires signing and --secure-timestamp"
+            )
     if args.mode != "status" and args.format != "table":
         raise UsageError(f"--format {args.format} is for --mode status only")
     if args.mode == "switch" and args.state is None:
@@ -112,7 +131,17 @@ def _run_hosted(args: argparse.Namespace, host: app_host.Host, interpreter: str)
     if args.mode == "build":
         sign = True if args.sign is None else bool(args.sign)
         package = uwp_bundle.package_dir(host)
-        return uwp_bundle.run_build(host, layout, package, args.out_dir, sign=sign)
+        return uwp_bundle.run_build(
+            host,
+            layout,
+            package,
+            args.out_dir,
+            sign=sign,
+            portable_formula=getattr(args, "portable_formula", None),
+            secure_timestamp=bool(getattr(args, "secure_timestamp", False)),
+            notarize_profile=getattr(args, "notarize_profile", None),
+            signing_config=getattr(args, "signing_config", None),
+        )
     if args.mode == "install":
         return uwp_install.install(host, layout, interpreter)
     if args.mode == "uninstall":

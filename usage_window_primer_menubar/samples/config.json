@@ -8,6 +8,7 @@
       "enabled": false,
       "model": "claude-sonnet-5-5-low",
       "prompt": "Reply with the single word: ok",
+      "show_usage": true,
       "weekly_floor": 0.0
     },
     "agy_gemini": {
@@ -15,6 +16,7 @@
       "enabled": true,
       "model": "gemini-4-hydrogen-low",
       "prompt": "Reply with the single word: ok",
+      "show_usage": true,
       "weekly_floor": 0.1
     },
     "claude": {
@@ -22,6 +24,7 @@
       "enabled": true,
       "model": "haiku",
       "prompt": "Reply with the single word: ok",
+      "show_usage": true,
       "weekly_floor": 0.0
     }
   }

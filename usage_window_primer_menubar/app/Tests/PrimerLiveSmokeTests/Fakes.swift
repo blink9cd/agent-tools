@@ -53,6 +53,14 @@ final class ManualClock: MenubarClock {
   }
 }
 
+/// Acknowledgments kept in memory, so no test reaches the real defaults.
+@MainActor
+final class MemoryAcknowledgments: AcknowledgmentStore {
+  private var kept = Acknowledgments().stored
+  func load() -> Acknowledgments { Acknowledgments(stored: kept) }
+  func save(_ acknowledgments: Acknowledgments) { kept = acknowledgments.stored }
+}
+
 /// Recorder for opened paths and quit calls.
 @MainActor
 final class HostRecorder {
@@ -63,6 +71,12 @@ final class HostRecorder {
 let testUID: UInt32 = 4242
 let fixedNow = Date(timeIntervalSince1970: 1_781_524_800)  // 2026-06-15T12:00:00Z
 let testVersion = "1.2.3"
+
+/// A `config.json` that sends pings to Claude alone.
+let claudeConfig = """
+  {"format": 2, "poll_minutes": 5, "start": null, "targets": {
+  "claude": {"enabled": true, "binary_path": null, "model": "m", "prompt": "p", "weekly_floor": 0}}}
+  """
 
 /// Isolated temporary directory cleaned up when the test ends.
 struct Scratch: ~Copyable {
@@ -112,7 +126,8 @@ struct StateHarness {
 @MainActor
 func makeState(
   _ scratch: borrowing Scratch,
-  settings: Result<Settings, SettingsProblem>
+  settings: Result<Settings, SettingsProblem>,
+  acknowledgments: MemoryAcknowledgments = MemoryAcknowledgments()
 ) -> StateHarness {
   let runner = ScriptedRunner()
   let clock = ManualClock()
@@ -122,7 +137,9 @@ func makeState(
     clock: clock,
     uid: testUID,
     today: { fixedNow },
+    awakeSince: { nil },
     version: testVersion,
+    acknowledgments: acknowledgments,
     openPath: { recorder.openedPaths.append($0) },
     quit: { recorder.quitCount += 1 })
   let state = AppState(settings: settings, fallbackStateDir: scratch.folder.path, seams: seams)

@@ -153,7 +153,8 @@ class RenderStatusHtmlTest(unittest.TestCase):
         self.assertRegex(
             html,
             r'http-equiv="Content-Security-Policy" '
-            r'content="default-src \'none\'; style-src \'sha256-[A-Za-z0-9+/=]+\'"',
+            r"content=\"default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; "
+            r"base-uri 'none'; form-action 'none'\"",
         )
         self.assertNotIn("<script", html.lower())
         self.assertNotIn("style=", html.lower())
@@ -194,9 +195,9 @@ class RenderStatusHtmlTest(unittest.TestCase):
         html = _render(_make_config(claude_enabled=False), state)
         overview = html.split('id="p-overview"', 1)[1].split("</section>", 1)[0]
         self.assertIn('class="target-grid"', overview)
-        self.assertIn("Gemini 5h", overview)
-        self.assertIn("3P 5h", overview)
-        self.assertIn("Claude CLI", overview)
+        self.assertIn("Gemini", overview)
+        self.assertIn("Antigravity other models", overview)
+        self.assertIn("Claude", overview)
         self.assertIn('class="card target-card off"', overview)
         self.assertIn('<span class="st off">Off</span>', overview)
         self.assertIn("82%", overview)
@@ -302,7 +303,7 @@ class RenderStatusHtmlTest(unittest.TestCase):
         html = _render(_make_config(), EMPTY_STATE, lines)
         overview = html.split('id="p-overview"', 1)[1].split("</section>", 1)[0]
         self.assertIn("<th>Target</th>", overview)
-        self.assertIn("Gemini 5h", overview)
+        self.assertIn("Gemini", overview)
         self.assertEqual(len(re.findall(r"<tr><td\b", overview)), 10)
         self.assertIn("entry-14", overview)
         self.assertIn("entry-5", overview)
@@ -330,9 +331,9 @@ class RenderStatusHtmlTest(unittest.TestCase):
         self.assertLess(
             log_panel.index("malformed_single_token"), log_panel.index("legacy ok")
         )
-        self.assertIn("Claude CLI", log_panel)
-        self.assertIn("Gemini 5h", log_panel)
-        self.assertIn("3P 5h", log_panel)
+        self.assertIn("Claude", log_panel)
+        self.assertIn("Gemini", log_panel)
+        self.assertIn("Antigravity other models", log_panel)
         self.assertIn('<span class="st">ok</span>', log_panel)
         self.assertIn('<span class="st">limited</span>', log_panel)
         self.assertIn('<span class="st bad">error</span>', log_panel)
@@ -362,11 +363,18 @@ class RenderStatusHtmlTest(unittest.TestCase):
         self.assertIn("start", config_panel)
         self.assertIn("state_dir", config_panel)
         self.assertIn("~/.usage_window_primer", config_panel)
-        for header in ("Target", "Enabled", "Model", "Weekly floor", "Binary"):
+        for header in (
+            "Target",
+            "Send pings",
+            "Show usage",
+            "Model",
+            "Weekly floor",
+            "Binary",
+        ):
             self.assertIn(f"<th>{header}</th>", config_panel)
-        self.assertIn("Claude CLI", config_panel)
-        self.assertIn("Gemini 5h", config_panel)
-        self.assertIn("3P 5h", config_panel)
+        self.assertIn("Claude", config_panel)
+        self.assertIn("Gemini", config_panel)
+        self.assertIn("Antigravity other models", config_panel)
         self.assertIn(DEFAULT_MODELS["agy_gemini"], config_panel)
         self.assertIn(DEFAULT_MODELS["agy_3p"], config_panel)
         self.assertIn("20%", config_panel)
@@ -379,9 +387,9 @@ class RenderStatusHtmlTest(unittest.TestCase):
         self.assertIn("at next tick", html)
         self.assertIn("never", html)
         self.assertIn("No configuration recorded yet.", html)
-        self.assertIn("Claude CLI", html)
-        self.assertIn("Gemini 5h", html)
-        self.assertIn("3P 5h", html)
+        self.assertIn("Claude", html)
+        self.assertIn("Gemini", html)
+        self.assertIn("Antigravity other models", html)
 
     def test_untrusted_values_are_html_escaped(self) -> None:
         xss = '<script>alert("x")</script>&\''
@@ -436,8 +444,8 @@ class RenderStatusHtmlTest(unittest.TestCase):
             _render(_make_config(agy_gemini_enabled=False), state),
             _render(_make_config(agy_gemini_enabled=True), state, agent_enabled=False),
         ):
-            log_label = html.split('for="t-log"', 1)[1].split("</label>", 1)[0]
-            self.assertNotIn("att", log_label)
+            log_label = html.split('" for="t-log">', 1)[1].split("</label>", 1)[0]
+            self.assertNotIn("attn", log_label)
 
 
 class WriteStatusHtmlTest(unittest.TestCase):
@@ -461,7 +469,7 @@ class WriteStatusHtmlTest(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(written.stat().st_mode), 0o600)
             text = written.read_text(encoding="utf-8")
             self.assertIn("logged-ok", text)
-            self.assertIn("Gemini 5h", text)
+            self.assertIn("Gemini", text)
 
     def test_ignores_missing_log_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

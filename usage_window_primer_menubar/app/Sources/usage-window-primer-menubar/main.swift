@@ -2,21 +2,76 @@
 // is the bundle's AppIcon.icns; nothing overrides it at run time.
 //
 // Excluded from coverage as a real-host seam: SwiftUI and AppKit lifecycle only.
+import AppKit
 import MenubarKitViews
 import PrimerLive
 import SwiftUI
 
+private let standaloneMenuWindowID = "standalone-menu"
+
+/// App delegate that opens the standalone menu window when reopened from Spotlight or
+/// Applications.
+@MainActor
+private final class UsageWindowPrimerAppDelegate: NSObject, NSApplicationDelegate {
+  let state = AppState.live()
+  var openStandaloneMenu: (@MainActor () -> Void)?
+  private let fallbackMenuWindow = StandaloneMenuWindowController()
+
+  func applicationShouldHandleReopen(
+    _ sender: NSApplication, hasVisibleWindows flag: Bool
+  ) -> Bool {
+    if let openStandaloneMenu {
+      openStandaloneMenu()
+      NSApplication.shared.activate(ignoringOtherApps: true)
+    } else {
+      fallbackMenuWindow.show { MenuView(state: state) }
+    }
+    return true
+  }
+}
+
+/// Observes `AppState` for the menu-bar icon and registers `openWindow` for reopen handling.
+private struct PrimerBarLabelView: View {
+  @ObservedObject var state: AppState
+  let onRegisterOpenWindow: @MainActor (@escaping @MainActor () -> Void) -> Void
+  @Environment(\.openWindow) private var openWindow
+
+  var body: some View {
+    BarLabelImage(state: state.bar, template: BarLabel.template, spoken: state.barSpoken)
+      .onAppear {
+        onRegisterOpenWindow { openWindow(id: standaloneMenuWindowID) }
+      }
+  }
+}
+
 /// Usage Window Primer menu-bar app.
 struct UsageWindowPrimerApp: App {
-  @StateObject private var state = AppState.live()
+  @NSApplicationDelegateAdaptor(UsageWindowPrimerAppDelegate.self) private var delegate
 
   var body: some Scene {
     MenuBarExtra {
-      MenuView(state: state)
+      MenuView(state: delegate.state)
     } label: {
-      BarLabelImage(state: state.bar, template: BarLabel.template, spoken: state.barSpoken)
+      PrimerBarLabelView(state: delegate.state) { opener in
+        delegate.openStandaloneMenu = opener
+      }
     }
     .menuBarExtraStyle(.window)
+    Window("Usage Window Primer", id: standaloneMenuWindowID) {
+      MenuView(state: delegate.state)
+        .environment(\.inStandaloneWindow, true)
+    }
+    .defaultSize(
+      width: StandaloneMenuWindowController.defaultSize.width,
+      height: StandaloneMenuWindowController.defaultSize.height)
+    Window("Doctor / Preflight", id: PrimerWindowID.doctor) {
+      DoctorWindowView(state: delegate.state)
+    }
+    .defaultSize(width: 560, height: 420)
+    Window("Primer Settings", id: PrimerWindowID.settingsEditor) {
+      SettingsEditorView(state: delegate.state)
+    }
+    .defaultSize(width: 600, height: 560)
   }
 }
 

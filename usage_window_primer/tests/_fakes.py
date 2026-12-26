@@ -70,6 +70,7 @@ def agy_usage_json(
     third_party_5h_reset: str | None = "1970-01-01T00:00:00Z",
     third_party_weekly_rem: float | None = 0.90,
     third_party_weekly_reset: str | None = "2026-01-08T00:00:00Z",
+    third_party_description: str | None = None,
 ) -> str:
     """An ``agy usage --json`` payload with configurable Gemini and 3P buckets."""
     payload = {
@@ -91,6 +92,8 @@ def agy_usage_json(
                         ]
                     },
                     {
+                        "name": "Claude and GPT models",
+                        "description": third_party_description,
                         "buckets": [
                             {
                                 "id": "3p-5h",
@@ -102,7 +105,7 @@ def agy_usage_json(
                                 "remaining_fraction": third_party_weekly_rem,
                                 "reset_time": third_party_weekly_reset,
                             },
-                        ]
+                        ],
                     },
                 ]
             }
@@ -126,8 +129,9 @@ class ScriptedRunner:
     """A `process_run.Runner` that answers from queues keyed on a command's first two words.
 
     The last answer in a queue repeats for every later call, so a steady state needs one
-    entry. A command with no queue raises KeyError, failing the test loudly instead of
-    answering something plausible.
+    entry. A Claude usage read shares ``-p`` with the ping, so its key is ``/usage``
+    instead of the second word. A command with no queue raises KeyError, failing the
+    test loudly instead of answering something plausible.
     """
 
     answers: dict[tuple[str, str], list[RunResult]]
@@ -142,7 +146,8 @@ class ScriptedRunner:
     ) -> RunResult:
         """Record the call and return the next scripted answer for its command."""
         self.calls.append(Call(list(argv), timeout, env, cwd))
-        queue = self.answers[(argv[0], argv[1])]
+        word = "/usage" if argv[1:3] == ["-p", "/usage"] else argv[1]
+        queue = self.answers[(argv[0], word)]
         if len(queue) > 1:
             return queue.pop(0)
         return queue[0]

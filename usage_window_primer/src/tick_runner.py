@@ -1,9 +1,11 @@
 """Multi-target tick orchestration for `usage_window_primer`.
 
-Runs each selected enabled target independently (continue-on-error): a single shared
+Pings each selected enabled target independently (continue-on-error): a single shared
 ``agy usage --json`` read serves both Antigravity targets, ``agy --print`` follows
 ``act -> confirm`` with a follow-up usage read, weekly floors skip priming without
 counting failures, and state/logs/``status.html`` are persisted before any alert runs.
+Usage reads (`usage_tick`) touch only each target's ``usage``; the Claude one, which starts
+a CLI of its own, runs once everything else is recorded.
 """
 
 from __future__ import annotations
@@ -16,17 +18,20 @@ from typing import Final, TextIO
 
 from agy_output import AGY_3P_TARGET, AGY_GEMINI_TARGET, AgyUsageSnapshot
 from agy_runner import run_agy_ping, run_agy_usage
+from check_gap import count_after_gap
 from failure_alert import notify_transition
 from ping_output import (
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_OK,
     OUTCOME_SIGNED_OUT,
+    OUTCOME_TIMED_OUT,
     PingOutcome,
     parse_ping_output,
 )
 from ping_runner import run_ping
 from process_run import Runner
+from slow_rule import is_tick_failed
 from state_store import (
     PrimerConfig,
     PrimerState,
@@ -38,16 +43,28 @@ from state_store import (
 from status_html import write_status_html
 from status_view import format_log_line
 from tick_probe import probe_while_signed_out
+import tray_view
+from usage_record import UsageRecord
+from usage_tick import (
+    claude_usage_record,
+    is_claude_read_due,
+    shared_agy_cli,
+    usage_from_snapshot,
+)
 from window_rules import (
     OUTCOME_WEEKLY_GUARDED,
     SOURCE_ESTIMATED,
     SOURCE_SERVER,
     TickAction,
     apply_outcome,
+    apply_resumed_ping,
     apply_weekly_guard,
     decide_tick,
+    end_pause,
     is_weekly_guarded,
+    settle_open_window,
     trusted_window_end,
+    with_failing_since,
 )
 
 #: Maps each target ID to the CLI executable name it invokes.
@@ -58,6 +75,7 @@ TARGET_EXECUTABLES: Final[dict[str, str]] = {
 }
 AGY_TARGET_IDS: Final[frozenset[str]] = frozenset({AGY_GEMINI_TARGET, AGY_3P_TARGET})
 _PERCENT_SCALE: Final = 100
+_WINDOW_OPEN_DETAIL: Final = "window already open"
 
 
 @dataclass(frozen=True)
@@ -71,6 +89,9 @@ class TickContext:
     platform: str
     err: TextIO
     recorded_claude_output: str | None = None
+    awake_since: datetime | None = None
+    force_usage_on_error: bool = False
+    agent_enabled: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,7 @@ class _TargetTickResult:
     failed: bool
     log_line: str | None
     alert_detail: str | None
+    confirmed_snapshot: AgyUsageSnapshot | None = None
 
 
 def _tick_claude(
@@ -89,8 +111,12 @@ def _tick_claude(
 ) -> _TargetTickResult:
     """Run one Claude CLI target tick."""
     if decide_tick(ctx.now, None, before.window_ends_at) is not TickAction.PING:
-        return _TargetTickResult(before, False, False, None, None)
+        settled = settle_open_window(before)
+        return _TargetTickResult(
+            settled, settled != before, False, None, _WINDOW_OPEN_DETAIL
+        )
     assert tcfg.binary_path is not None
+    apply_ping = apply_outcome
     if before.last_outcome == OUTCOME_SIGNED_OUT and ctx.recorded_claude_output is None:
         probed, updated, probe_log = probe_while_signed_out(
             tcfg.binary_path,
@@ -102,6 +128,7 @@ def _tick_claude(
         )
         if probed is not True:
             return _TargetTickResult(updated, True, probed is None, probe_log, None)
+        apply_ping = apply_resumed_ping
     if ctx.recorded_claude_output is None:
         raw = run_ping(
             tcfg.binary_path,
@@ -114,12 +141,29 @@ def _tick_claude(
     else:
         raw = parse_ping_output(ctx.recorded_claude_output)
     outcome = trusted_window_end(raw, ctx.now)
-    after = apply_outcome(before, outcome, ctx.now)
+    after = apply_ping(before, outcome, ctx.now)
     log_line = format_log_line(
         ctx.now, "claude", outcome.kind, outcome.resets_at, outcome.detail
     )
     return _TargetTickResult(
-        after, True, outcome.kind == OUTCOME_FAILED, log_line, outcome.detail
+        after, True, is_tick_failed(after, ctx.now), log_line, outcome.detail
+    )
+
+
+def _tick_unread_agy(
+    tid: str, before: TargetState, snapshot: AgyUsageSnapshot, ctx: TickContext
+) -> _TargetTickResult:
+    """The tick of a target whose shared read ended in anything but an answer."""
+    kind, detail = snapshot.outcome, snapshot.detail
+    paused = before.last_outcome == OUTCOME_SIGNED_OUT
+    after = apply_outcome(before, PingOutcome(kind, None, detail), ctx.now)
+    if paused and kind == OUTCOME_SIGNED_OUT:
+        return _TargetTickResult(after, True, False, None, detail)
+    # A slow read did not learn whether the account is back, so its line names the pause.
+    logged = OUTCOME_SIGNED_OUT if paused and kind == OUTCOME_TIMED_OUT else kind
+    log_line = format_log_line(ctx.now, tid, logged, None, detail)
+    return _TargetTickResult(
+        after, True, is_tick_failed(after, ctx.now), log_line, detail
     )
 
 
@@ -131,23 +175,8 @@ def _tick_agy_target(
     ctx: TickContext,
 ) -> _TargetTickResult:
     """Run one Antigravity target tick using the shared *snapshot*."""
-    if snapshot.outcome == OUTCOME_SIGNED_OUT:
-        after = apply_outcome(
-            before, PingOutcome(OUTCOME_SIGNED_OUT, None, snapshot.detail), ctx.now
-        )
-        entering = before.last_outcome != OUTCOME_SIGNED_OUT
-        log_line = (
-            format_log_line(ctx.now, tid, OUTCOME_SIGNED_OUT, None, snapshot.detail)
-            if entering
-            else None
-        )
-        return _TargetTickResult(after, True, False, log_line, snapshot.detail)
-    if snapshot.outcome == OUTCOME_FAILED:
-        after = apply_outcome(
-            before, PingOutcome(OUTCOME_FAILED, None, snapshot.detail), ctx.now
-        )
-        log_line = format_log_line(ctx.now, tid, OUTCOME_FAILED, None, snapshot.detail)
-        return _TargetTickResult(after, True, True, log_line, snapshot.detail)
+    if snapshot.outcome != OUTCOME_OK:
+        return _tick_unread_agy(tid, before, snapshot, ctx)
 
     bucket = snapshot.buckets.get(tid)
     if bucket is None:
@@ -169,9 +198,10 @@ def _tick_agy_target(
             five_hour_remaining=bucket.five_hour_remaining,
             weekly_remaining=bucket.weekly_remaining,
             weekly_resets_at=bucket.weekly_resets_at,
+            slow_since=None,
         )
         return _TargetTickResult(
-            after, after != before, False, None, "window already open"
+            after, after != before, False, None, _WINDOW_OPEN_DETAIL
         )
 
     if (
@@ -179,12 +209,14 @@ def _tick_agy_target(
         and decide_tick(ctx.now, None, before.window_ends_at) is not TickAction.PING
     ):
         after = replace(
-            before,
+            settle_open_window(end_pause(before)),
             five_hour_remaining=bucket.five_hour_remaining,
             weekly_remaining=bucket.weekly_remaining,
             weekly_resets_at=bucket.weekly_resets_at,
         )
-        return _TargetTickResult(after, after != before, False, None, None)
+        return _TargetTickResult(
+            after, after != before, False, None, _WINDOW_OPEN_DETAIL
+        )
 
     if is_weekly_guarded(bucket.weekly_remaining, tcfg.weekly_floor):
         assert bucket.weekly_remaining is not None
@@ -199,12 +231,12 @@ def _tick_agy_target(
             f"weekly remaining {round(bucket.weekly_remaining * _PERCENT_SCALE)}% "
             f"<= floor {round(tcfg.weekly_floor * _PERCENT_SCALE)}%"
         )
-        log_line = (
+        guard_line = (
             format_log_line(ctx.now, tid, OUTCOME_WEEKLY_GUARDED, None, detail)
             if before.last_outcome != OUTCOME_WEEKLY_GUARDED
             else None
         )
-        return _TargetTickResult(after, True, False, log_line, None)
+        return _TargetTickResult(after, True, False, guard_line, None)
 
     assert tcfg.binary_path is not None
     raw = run_agy_ping(
@@ -217,11 +249,14 @@ def _tick_agy_target(
     five_rem = bucket.five_hour_remaining
     week_rem = bucket.weekly_remaining
     week_res = bucket.weekly_resets_at
+    confirmed_snapshot: AgyUsageSnapshot | None = None
     if raw.kind in (OUTCOME_OK, OUTCOME_LIMITED):
         confirm = run_agy_usage(
             ctx.run, tcfg.binary_path, cwd=ctx.state_dir, now=ctx.now
         )
-        confirmed = confirm.buckets.get(tid) if confirm.outcome == "ok" else None
+        if confirm.outcome == OUTCOME_OK and confirm.buckets:
+            confirmed_snapshot = confirm
+        confirmed = confirm.buckets.get(tid) if confirm.outcome == OUTCOME_OK else None
         if confirmed is not None:
             five_rem = confirmed.five_hour_remaining
             week_rem = confirmed.weekly_remaining
@@ -230,7 +265,7 @@ def _tick_agy_target(
                 raw = replace(raw, resets_at=confirmed.five_hour_resets_at)
     outcome = trusted_window_end(raw, ctx.now)
     after = replace(
-        apply_outcome(before, outcome, ctx.now),
+        apply_resumed_ping(before, outcome, ctx.now),
         five_hour_remaining=five_rem,
         weekly_remaining=week_rem,
         weekly_resets_at=week_res,
@@ -239,8 +274,163 @@ def _tick_agy_target(
         ctx.now, tid, outcome.kind, outcome.resets_at, outcome.detail
     )
     return _TargetTickResult(
-        after, True, outcome.kind == OUTCOME_FAILED, log_line, outcome.detail
+        after,
+        True,
+        is_tick_failed(after, ctx.now),
+        log_line,
+        outcome.detail,
+        confirmed_snapshot=confirmed_snapshot,
     )
+
+
+def _pinged_targets(
+    config: PrimerConfig, selected: tuple[str, ...], now: datetime
+) -> list[str]:
+    """The *selected* targets a tick at *now* pings: none before the config's start."""
+    started = config.start is None or now >= config.start
+    return [tid for tid in selected if started and config.targets[tid].enabled]
+
+
+def is_recorded_tick_failed(
+    config: PrimerConfig,
+    state: PrimerState,
+    selected: tuple[str, ...],
+    ctx: TickContext,
+) -> bool:
+    """Whether a tick that left *state* would have exited as failed, judged now."""
+    shown = count_after_gap(state, ctx.awake_since, config.poll_minutes)
+    return any(
+        is_tick_failed(shown.targets[tid], ctx.now)
+        for tid in _pinged_targets(config, selected, ctx.now)
+    )
+
+
+def _read_shared_agy(
+    config: PrimerConfig, pinged: list[str], shown: list[str], ctx: TickContext
+) -> AgyUsageSnapshot | None:
+    """The one ``agy usage --json`` read serving *pinged* and *shown*, or None if unread."""
+    agy_path = shared_agy_cli(
+        config,
+        [tid for tid in pinged if tid in AGY_TARGET_IDS],
+        [tid for tid in shown if tid in AGY_TARGET_IDS],
+        platform=ctx.platform,
+    )
+    if agy_path is None:
+        return None
+    return run_agy_usage(ctx.run, agy_path, cwd=ctx.state_dir, now=ctx.now)
+
+
+def _ping_targets(
+    config: PrimerConfig,
+    state: PrimerState,
+    pinged: list[str],
+    snapshot: AgyUsageSnapshot | None,
+    ctx: TickContext,
+) -> dict[str, _TargetTickResult]:
+    """Run every *pinged* target's tick, keyed by target ID."""
+    results: dict[str, _TargetTickResult] = {}
+    for tid in pinged:
+        tcfg, before = config.targets[tid], state.targets[tid]
+        if tid == "claude":
+            result = _tick_claude(tcfg, before, ctx)
+        else:
+            # A pinged agy target always has a CLI, so the shared read always ran.
+            assert snapshot is not None
+            result = _tick_agy_target(tid, tcfg, before, snapshot, ctx)
+        after = with_failing_since(before, result.new_state, ctx.now)
+        results[tid] = replace(result, new_state=after)
+    return results
+
+
+def _shared_usage(
+    state: PrimerState,
+    shown: list[str],
+    snapshot: AgyUsageSnapshot | None,
+    ctx: TickContext,
+) -> dict[str, UsageRecord]:
+    """The usage record of every *shown* Antigravity target, from the read already made."""
+    return {
+        tid: usage_from_snapshot(tid, state.targets[tid].usage, snapshot, ctx.now)
+        for tid in shown
+        if tid in AGY_TARGET_IDS
+    }
+
+
+def _claude_usage(
+    config: PrimerConfig, state: PrimerState, shown: list[str], ctx: TickContext
+) -> dict[str, UsageRecord]:
+    """Claude's new usage record when it is *shown* and due a read, else nothing."""
+    before = state.targets["claude"].usage
+    # A tick classifying a recorded ping is a hand check: it runs no claude at all.
+    if (
+        "claude" not in shown
+        or ctx.recorded_claude_output is not None
+        or not is_claude_read_due(
+            before, ctx.now, force_on_error=ctx.force_usage_on_error
+        )
+    ):
+        return {}
+    record = claude_usage_record(
+        config.targets["claude"],
+        before,
+        ctx.state_dir,
+        now=ctx.now,
+        runner=ctx.run,
+        environ=ctx.environ,
+        platform=ctx.platform,
+    )
+    return {"claude": record}
+
+
+def _merged_targets(
+    state: PrimerState,
+    results: Mapping[str, _TargetTickResult],
+    usage: Mapping[str, UsageRecord],
+) -> dict[str, TargetState]:
+    """Every target's new state: its ping fields from *results*, its usage from *usage*."""
+    merged = dict(state.targets)
+    merged.update({tid: res.new_state for tid, res in results.items() if res.changed})
+    for tid, record in usage.items():
+        merged[tid] = replace(merged[tid], usage=record)
+    return merged
+
+
+def _persist(
+    config: PrimerConfig,
+    state: PrimerState,
+    results: Mapping[str, _TargetTickResult],
+    ctx: TickContext,
+) -> None:
+    """Save *state*, log each of *results*, and redraw the page."""
+    save_state(ctx.state_dir, state)
+    for res in results.values():
+        if res.log_line is not None:
+            append_log(ctx.state_dir, res.log_line)
+    write_status_html(
+        ctx.state_dir, config, state, now=ctx.now, agent_enabled=ctx.agent_enabled
+    )
+
+
+def _notify_results(
+    state: PrimerState,
+    after: Mapping[str, TargetState],
+    results: Mapping[str, _TargetTickResult],
+    ctx: TickContext,
+) -> None:
+    """Send whatever alert each target's ping owes."""
+    for tid, res in results.items():
+        if res.alert_detail is None:
+            continue
+        notify_transition(
+            state.targets[tid],
+            after[tid],
+            res.alert_detail,
+            run=ctx.run,
+            platform=ctx.platform,
+            err=ctx.err,
+            target_id=tid,
+            environ=ctx.environ,
+        )
 
 
 def run_targets_tick(
@@ -249,59 +439,46 @@ def run_targets_tick(
     selected_targets: tuple[str, ...],
     ctx: TickContext,
 ) -> bool:
-    """Run one tick across *selected_targets*; return True if any target failed."""
-    if config.start is not None and ctx.now < config.start:
-        return False
-    active = [tid for tid in selected_targets if config.targets[tid].enabled]
-    agy_active = [tid for tid in active if tid in AGY_TARGET_IDS]
-    shared_snapshot: AgyUsageSnapshot | None = None
-    if agy_active:
-        agy_path = config.targets[agy_active[0]].binary_path
-        assert agy_path is not None
-        shared_snapshot = run_agy_usage(
-            ctx.run, agy_path, cwd=ctx.state_dir, now=ctx.now
+    """Run one tick across *selected_targets*; return True if any target's ping failed.
+
+    A ping that only timed out counts once `slow_rule` says it is due a look.
+    ``enabled`` targets are pinged once ``start`` has passed; ``show_usage`` targets are
+    read whatever the start, since a read opens no window.
+    """
+    state = count_after_gap(state, ctx.now, config.poll_minutes, selected_targets)
+    pinged = _pinged_targets(config, selected_targets, ctx.now)
+    shown = [tid for tid in selected_targets if config.targets[tid].show_usage]
+    snapshot = _read_shared_agy(config, pinged, shown, ctx)
+    results = _ping_targets(config, state, pinged, snapshot, ctx)
+    latest_snapshot = snapshot
+    for res in results.values():
+        if res.confirmed_snapshot is not None:
+            assert latest_snapshot is not None
+            latest_snapshot = replace(
+                res.confirmed_snapshot,
+                buckets={**latest_snapshot.buckets, **res.confirmed_snapshot.buckets},
+                third_party_name=(
+                    res.confirmed_snapshot.third_party_name
+                    or latest_snapshot.third_party_name
+                ),
+            )
+    usage = _shared_usage(state, shown, latest_snapshot, ctx)
+    recorded = PrimerState(targets=_merged_targets(state, results, usage))
+    persisted = False
+    if usage or any(res.changed for res in results.values()):
+        _persist(config, recorded, results, ctx)
+        persisted = True
+    # After the record: a notification that hangs or fails never costs state/logs.
+    _notify_results(state, recorded.targets, results, ctx)
+
+    # Last: this starts a whole CLI, minutes at worst, and a tick stopped partway
+    # through it must not lose a ping already sent, or the next tick would send another.
+    claude = _claude_usage(config, recorded, shown, ctx)
+    if claude:
+        _persist(config, PrimerState(_merged_targets(recorded, {}, claude)), {}, ctx)
+        persisted = True
+    if not persisted:
+        tray_view.write_tray_json(
+            ctx.state_dir, config, state, now=ctx.now, agent_enabled=ctx.agent_enabled
         )
-
-    new_targets = dict(state.targets)
-    state_changed = False
-    any_failed = False
-    log_lines: list[str] = []
-    alerts: list[tuple[TargetState, TargetState, str, str]] = []
-
-    for tid in active:
-        tcfg = config.targets[tid]
-        before = state.targets[tid]
-        if tid == "claude":
-            res = _tick_claude(tcfg, before, ctx)
-        else:
-            assert shared_snapshot is not None
-            res = _tick_agy_target(tid, tcfg, before, shared_snapshot, ctx)
-        if res.changed:
-            new_targets[tid] = res.new_state
-            state_changed = True
-        if res.failed:
-            any_failed = True
-        if res.log_line is not None:
-            log_lines.append(res.log_line)
-        if res.alert_detail is not None:
-            alerts.append((before, res.new_state, res.alert_detail, tid))
-
-    if state_changed:
-        new_state = PrimerState(targets=new_targets)
-        save_state(ctx.state_dir, new_state)
-        for line in log_lines:
-            append_log(ctx.state_dir, line)
-        write_status_html(ctx.state_dir, config, new_state, now=ctx.now)
-
-    # Last, after the record: a notification that hangs or fails never costs state/logs.
-    for before, after, detail, tid in alerts:
-        notify_transition(
-            before,
-            after,
-            detail,
-            run=ctx.run,
-            platform=ctx.platform,
-            err=ctx.err,
-            target_id=tid,
-        )
-    return any_failed
+    return any(res.failed for res in results.values())

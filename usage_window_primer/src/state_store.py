@@ -22,8 +22,10 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
+
+from atomic_io import read_bytes_nofollow
 
 from store_fields import (
     QUOTED_VALUE_MAX_CHARS as QUOTED_VALUE_MAX_CHARS,
@@ -64,16 +66,23 @@ from store_fields import (
 from store_fields import (
     require_safe_str as _require_safe_str,
 )
+from store_fields import (
+    to_utc_iso as to_utc_iso,
+)
+from usage_record import UsageRecord, parse_usage, usage_payload
 
 CONFIG_FILENAME = "config.json"
 STATE_FILENAME = "state.json"
 LOG_FILENAME = "usage_window_primer.log"
+JSON_FILE_MAX_BYTES = 1024 * 1024
+LOG_FILE_MAX_BYTES = 4 * 1024 * 1024
 SCHEMA_VERSION = 2
 TARGET_IDS: tuple[str, ...] = ("claude", "agy_gemini", "agy_3p")
+# Built-in names; target_names.display_name prefers the one a usage read found.
 TARGET_DISPLAY_NAMES: dict[str, str] = {
-    "claude": "Claude CLI",
-    "agy_gemini": "Gemini 5h",
-    "agy_3p": "3P 5h",
+    "claude": "Claude",
+    "agy_gemini": "Gemini",
+    "agy_3p": "Antigravity other models",
 }
 DEFAULT_MODELS: dict[str, str] = {
     "claude": "haiku",
@@ -88,13 +97,18 @@ LOG_MAX_LINES = 1000
 
 @dataclass(frozen=True)
 class TargetConfig:
-    """Per-target settings recorded by ``--mode install``."""
+    """Per-target settings recorded by ``--mode install``.
+
+    ``enabled`` means "send pings" and ``show_usage`` means "read and show usage"; either
+    may be on without the other.
+    """
 
     enabled: bool
     binary_path: str | None
     model: str
     prompt: str
     weekly_floor: float = 0.0
+    show_usage: bool = False
 
 
 @dataclass(frozen=True)
@@ -114,7 +128,12 @@ class TargetState:
     ``last_ping_at`` is the last ping that did not fail, or the one ``--last-run``
     reported; ``last_attempt_at`` is the last ping, auth probe, or quota check this
     tool ran, whatever its outcome; ``signed_out_since`` is when the current signed-out
-    pause began. Quota fields default to None when not observed.
+    pause began, and ``slow_since`` when the current run of timeouts did. The hour a run
+    may last is counted from ``slow_counted_from`` when that is later (`check_gap`), and it
+    means nothing without a ``slow_since``. ``failing_since`` is when the current run of
+    failed pings began. Quota fields
+    default to None when not observed. Every field but ``usage``, the last usage read,
+    describes the pings.
     """
 
     window_ends_at: datetime | None
@@ -127,6 +146,10 @@ class TargetState:
     five_hour_remaining: float | None = None
     weekly_remaining: float | None = None
     weekly_resets_at: datetime | None = None
+    usage: UsageRecord | None = None
+    slow_since: datetime | None = None
+    slow_counted_from: datetime | None = None
+    failing_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -141,11 +164,6 @@ EMPTY_TARGET_STATE = TargetState(None, None, None, None, None, 0, None)
 EMPTY_STATE = PrimerState(
     targets={target_id: EMPTY_TARGET_STATE for target_id in TARGET_IDS}
 )
-
-
-def to_utc_iso(moment: datetime | None) -> str | None:
-    """*moment* as a UTC ISO 8601 string, or None."""
-    return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -186,7 +204,9 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
 def _read_json_object(path: Path) -> dict[str, object] | None:
     """The JSON object in *path*; None when the file is absent; `StoreError` otherwise."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_bytes_nofollow(path, max_bytes=JSON_FILE_MAX_BYTES).data.decode(
+            "utf-8"
+        )
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
@@ -234,6 +254,26 @@ def _disabled_target_config(target_id: str, prompt: str) -> TargetConfig:
     return TargetConfig(False, None, DEFAULT_MODELS[target_id], prompt, 0.0)
 
 
+def _parse_target_config(
+    payload: Mapping[str, object], source: Path | str
+) -> TargetConfig:
+    """Parse one target's v2 config object into `TargetConfig`."""
+    enabled = _require_bool(payload, "enabled", source)
+    return TargetConfig(
+        enabled=enabled,
+        binary_path=_optional_safe_str(payload, "binary_path", source),
+        model=_require_safe_str(payload, "model", source),
+        prompt=_require_safe_str(payload, "prompt", source),
+        weekly_floor=_optional_weekly_floor(payload, "weekly_floor", source),
+        # Absent in a file written before usage and pings were separate settings.
+        show_usage=(
+            _require_bool(payload, "show_usage", source)
+            if "show_usage" in payload
+            else enabled
+        ),
+    )
+
+
 def parse_config(
     payload: Mapping[str, object], source: Path | str = CONFIG_FILENAME
 ) -> PrimerConfig:
@@ -247,7 +287,7 @@ def parse_config(
         claude_path = _require_safe_str(payload, "claude_path", source)
         targets = {
             tid: (
-                TargetConfig(True, claude_path, model, prompt, 0.0)
+                TargetConfig(True, claude_path, model, prompt, 0.0, True)
                 if tid == "claude"
                 else _disabled_target_config(tid, prompt)
             )
@@ -263,15 +303,7 @@ def parse_config(
         tid: (
             _disabled_target_config(tid, DEFAULT_PROMPT)
             if tid not in raw_targets
-            else TargetConfig(
-                enabled=_require_bool(raw_targets[tid], "enabled", source),
-                binary_path=_optional_safe_str(raw_targets[tid], "binary_path", source),
-                model=_require_safe_str(raw_targets[tid], "model", source),
-                prompt=_require_safe_str(raw_targets[tid], "prompt", source),
-                weekly_floor=_optional_weekly_floor(
-                    raw_targets[tid], "weekly_floor", source
-                ),
-            )
+            else _parse_target_config(raw_targets[tid], source)
         )
         for tid in TARGET_IDS
     }
@@ -296,6 +328,13 @@ def _parse_target_state(
         five_hour_remaining=_optional_fraction(payload, "five_hour_remaining", source),
         weekly_remaining=_optional_fraction(payload, "weekly_remaining", source),
         weekly_resets_at=_from_utc_iso(payload.get("weekly_resets_at"), source),
+        usage=parse_usage(payload.get("usage"), source),
+        # Absent in a file written before a timeout was told apart from a failure.
+        slow_since=_from_utc_iso(payload.get("slow_since"), source),
+        # Absent in a file written before a gap in checking was told apart from slowness.
+        slow_counted_from=_from_utc_iso(payload.get("slow_counted_from"), source),
+        # Absent in a file written before a run of failures was told from the next one.
+        failing_since=_from_utc_iso(payload.get("failing_since"), source),
     )
 
 
@@ -334,6 +373,7 @@ def save_config(state_dir: Path, config: PrimerConfig) -> None:
             "model": t.model,
             "prompt": t.prompt,
             "weekly_floor": t.weekly_floor,
+            "show_usage": t.show_usage,
         }
         for tid, t in config.targets.items()
     }
@@ -367,6 +407,10 @@ def save_state(state_dir: Path, state: PrimerState) -> None:
             "five_hour_remaining": t.five_hour_remaining,
             "weekly_remaining": t.weekly_remaining,
             "weekly_resets_at": to_utc_iso(t.weekly_resets_at),
+            "usage": usage_payload(t.usage),
+            "slow_since": to_utc_iso(t.slow_since),
+            "slow_counted_from": to_utc_iso(t.slow_counted_from),
+            "failing_since": to_utc_iso(t.failing_since),
         }
         for tid, t in state.targets.items()
     }
@@ -388,7 +432,8 @@ def append_log(state_dir: Path, line: str, max_lines: int = LOG_MAX_LINES) -> No
     """Append *line* to the log, keeping only the newest *max_lines* lines."""
     path = state_dir / LOG_FILENAME
     try:
-        existing = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw = read_bytes_nofollow(path, max_bytes=LOG_FILE_MAX_BYTES).data
+        existing = raw.decode("utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         existing = []
     kept = [*existing, line][-max_lines:]

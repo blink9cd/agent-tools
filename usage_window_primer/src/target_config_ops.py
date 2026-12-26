@@ -97,6 +97,7 @@ def build_installed_config(
             ),
             prompt=prompt,
             weekly_floor=weekly_floor if tid in enabled else 0.0,
+            show_usage=tid in enabled,
         )
         for tid in TARGET_IDS
     }
@@ -146,14 +147,19 @@ def apply_set_target(
     config: PrimerConfig,
     *,
     target_id: str,
-    turning_on: bool,
+    pings: bool | None,
+    show_usage: bool | None,
     model: str | None,
     weekly_floor: float | None,
     which: Callable[[str], str | None],
     platform: str,
     err: TextIO,
 ) -> PrimerConfig | None:
-    """Validate and apply one ``--mode set-target`` update, or None after reporting."""
+    """Validate and apply one ``--mode set-target`` update, or None after reporting.
+
+    *pings* and *show_usage* are each None when that setting was not given and stays as it
+    is. Turning either on locates the target's CLI, which both of them run.
+    """
     existing = config.targets[target_id]
     try:
         if model is not None:
@@ -165,7 +171,7 @@ def apply_set_target(
         )
         binary_path = (
             _resolve_target_binary(config, target_id, which=which, platform=platform)
-            if turning_on
+            if pings or show_usage
             else existing.binary_path
         )
     except ValueError as exc:
@@ -173,7 +179,8 @@ def apply_set_target(
         return None
     updated = replace(
         existing,
-        enabled=turning_on,
+        enabled=existing.enabled if pings is None else pings,
+        show_usage=existing.show_usage if show_usage is None else show_usage,
         binary_path=binary_path,
         model=model if model is not None else existing.model,
         weekly_floor=floor,
@@ -188,7 +195,11 @@ def refuse_invalid_targets(
     platform: str,
     err: TextIO,
 ) -> bool:
-    """Whether any selected enabled target lacks a binary or records a batch shim."""
+    """Whether any selected enabled target lacks a binary or records a batch shim.
+
+    A target only shown is not refused: `usage_tick` records its read as failed instead,
+    so it can never stop another target's pings.
+    """
     for tid in selected_targets:
         tcfg = config.targets[tid]
         if not tcfg.enabled:
@@ -196,7 +207,8 @@ def refuse_invalid_targets(
         if tcfg.binary_path is None:
             print(
                 f"ERROR: enabled target {tid!r} has no binary_path in "
-                f"{CONFIG_FILENAME}; run --mode install or --mode set-target",
+                f"{CONFIG_FILENAME}; open Primer Settings to choose a binary "
+                "(Choose…) or choose Install",
                 file=err,
             )
             return True
@@ -214,5 +226,6 @@ def read_ping_output_file(path: Path, err: TextIO) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        print(f"ERROR: --ping-output-file cannot be read: {exc}", file=err)
+        reason = exc.strerror or str(exc)
+        print(f"ERROR: --ping-output-file cannot be read ({reason}): {path}", file=err)
         return None

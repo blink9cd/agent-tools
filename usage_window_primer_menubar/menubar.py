@@ -124,6 +124,40 @@ def build_parser() -> argparse.ArgumentParser:
             "--no-sign to skip)"
         ),
     )
+    parser.add_argument(
+        "--portable-formula",
+        default=None,
+        metavar="FORMULA",
+        help=(
+            "for --mode build: emit portable homebrew-runtime.json resolving FORMULA "
+            "at runtime"
+        ),
+    )
+    parser.add_argument(
+        "--secure-timestamp",
+        action="store_true",
+        default=False,
+        help="for --mode build: sign with a Developer ID secure timestamp (--timestamp)",
+    )
+    parser.add_argument(
+        "--notarize-profile",
+        default=None,
+        metavar="PROFILE",
+        help=(
+            "for --mode build: notarize, staple, verify, and zip the signed bundle "
+            "using Keychain profile PROFILE (requires signing and --secure-timestamp)"
+        ),
+    )
+    parser.add_argument(
+        "--signing-config",
+        default=None,
+        metavar="FILE",
+        help=(
+            "for --mode build: the signing setting naming this build's codesign "
+            "identity, outside every checkout; unset means "
+            "~/.config/swift_gate/signing.toml (needs a signed build)"
+        ),
+    )
     return parser
 
 

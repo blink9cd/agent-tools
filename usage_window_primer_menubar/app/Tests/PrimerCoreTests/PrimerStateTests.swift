@@ -13,6 +13,23 @@ import Testing
   }
   #expect(ISOInstant.instant("not-a-timestamp") == nil)
   #expect(ISOInstant.instant("2026-06-15T12:00:00") == nil)
+
+  let tz = TimeZone(secondsFromGMT: -5 * 3600) ?? .gmt
+  let local = ISOInstant.userInstant("2026-06-15T07:00:00", timeZone: tz)
+  #expect(local == whole)
+  #expect(ISOInstant.userInstant("2026-06-15 07:00", timeZone: tz) == whole)
+  let halfSecond = ISOInstant.userInstant("2026-06-15T07:00:00.5", timeZone: tz)
+  let microSecond = ISOInstant.userInstant("2026-06-15T07:00:00.123456", timeZone: tz)
+  #expect(halfSecond != nil && whole != nil)
+  if let whole, let halfSecond {
+    #expect(abs(halfSecond.timeIntervalSince(whole) - 0.5) < 0.001)
+  }
+  #expect(microSecond != nil)
+  #expect(ISOInstant.userInstant("2026-06-15 07:00:00.25", timeZone: tz) != nil)
+  #expect(ISOInstant.userInstant("2026-06-15T07:00:00.1234567", timeZone: tz) == nil)
+  #expect(ISOInstant.userInstant("2026-06-15", timeZone: tz) != nil)
+  #expect(ISOInstant.userInstant("2026-02-30T12:00:00", timeZone: tz) == nil)
+  #expect(ISOInstant.userInstant("0001-01-01T00:00:00Z", timeZone: tz) == nil)
 }
 
 @Test func stateSnapshotDecodesV2MultiTargetDocument() {
@@ -78,7 +95,8 @@ import Testing
       "last_outcome": "ok",
       "consecutive_failures": 0,
       "last_attempt_at": "2026-06-15T12:00:00.500000+00:00",
-      "signed_out_since": "2026-06-15T11:00:00+00:00"
+      "signed_out_since": "2026-06-15T11:00:00+00:00",
+      "slow_since": "2026-06-15T11:10:00+00:00"
     }
     """.utf8)
   guard case .loaded(let snapshot) = PrimerStateSnapshot.read(.data(full)) else {
@@ -94,6 +112,7 @@ import Testing
   #expect(claude?.consecutiveFailures == 0)
   #expect(claude?.lastAttemptAt != nil)
   #expect(claude?.signedOutSince != nil)
+  #expect(claude?.slowSince == ISOInstant.instant("2026-06-15T11:10:00+00:00"))
   #expect(snapshot.targets[PrimerTargets.agyGemini] == .empty)
   #expect(snapshot.targets[PrimerTargets.agy3P] == .empty)
 
@@ -152,15 +171,27 @@ import Testing
     }
     """.utf8)
   #expect(PrimerStateSnapshot.read(.data(badV2Entry)) == .unreadable("state file malformed"))
+
+  let trailingComma = Data(#"{"consecutive_failures": 0,}"#.utf8)
+  #expect(PrimerStateSnapshot.read(.data(trailingComma)) == .unreadable("state file malformed"))
+  let bom = Data([0xEF, 0xBB, 0xBF]) + Data(#"{"consecutive_failures": 0}"#.utf8)
+  #expect(PrimerStateSnapshot.read(.data(bom)) == .unreadable("state file malformed"))
 }
 
 @Test func stateSnapshotRejectsNegativeFailuresAndInvalidTimestamps() {
   let samples = [
     #"{"consecutive_failures": -1}"#,
+    #"{"consecutive_failures": 0.0}"#,
+    #"{"consecutive_failures": false}"#,
+    #"{"format": 2.0, "targets": {}}"#,
+    #"{"format": true, "targets": {}}"#,
+    #"{"format": 2, "targets": {"claude": {"consecutive_failures": 0.0}}}"#,
+    #"{"consecutive_failures": 0, "window_ends_at": "0001-01-01T00:00:00+00:00"}"#,
     #"{"consecutive_failures": 0, "window_ends_at": "bogus"}"#,
     #"{"consecutive_failures": 0, "last_ping_at": "bogus"}"#,
     #"{"consecutive_failures": 0, "last_attempt_at": "bogus"}"#,
     #"{"consecutive_failures": 0, "signed_out_since": "bogus"}"#,
+    #"{"consecutive_failures": 0, "slow_since": "bogus"}"#,
     #"{"consecutive_failures": 0, "weekly_resets_at": "bogus"}"#,
   ]
   for text in samples {
@@ -285,4 +316,13 @@ import Testing
     #expect(
       PrimerConfigSnapshot.read(.data(Data(doc.utf8))) == .unreadable("config file malformed"))
   }
+
+  // Naive local timestamp outside ISOInstant.supportedRange is rejected.
+  let utc = TimeZone(secondsFromGMT: 0)!
+  #expect(ISOInstant.userInstant("0001-01-01T00:00:00", timeZone: utc) == nil)
+  #expect(ISOInstant.userInstant("9999-12-31T23:59:59", timeZone: utc) == nil)
+
+  // V2 state target missing consecutive_failures is rejected by whole-integer precheck.
+  let missingFailures = Data(#"{"format": 2, "targets": {"claude": {}}}"#.utf8)
+  #expect(PrimerStateSnapshot.read(.data(missingFailures)) == .unreadable("state file malformed"))
 }

@@ -34,7 +34,8 @@ from _fakes import (  # noqa: E402 - same bootstrap
     rate_limit_line,
     stream,
 )
-from failure_alert import OSASCRIPT, UNSUPPORTED_ON_WIN32  # noqa: E402 - same bootstrap
+import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
+from desktop_notify import OSASCRIPT as _OSASCRIPT, powershell_path  # noqa: E402 - same bootstrap
 from usage_window_primer import (  # noqa: E402 - same bootstrap
     EXIT_FAILED,
     EXIT_OK,
@@ -55,8 +56,8 @@ _HOUR = timedelta(hours=1)
 _OK_STREAM = stream(rate_limit_line("allowed", RESET_EPOCH), SUCCESS_RESULT)
 _OFFLINE: RunResult = (1, "", "offline")
 _SHOWN: RunResult = (0, "", "")
-_FAILING_TITLE = "Claude CLI usage window primer is failing"
-_RECOVERED_TITLE = "Claude CLI usage window primer recovered"
+_FAILING_TITLE = "Claude usage window primer is failing"
+_RECOVERED_TITLE = "Claude usage window primer recovered"
 # An expired-login-shaped error result whose raw JSON line holds the six characters of an
 # escaped lone surrogate, which json.loads decodes into the character itself. The
 # backslash is chr(92): an editing tool can decode a typed escape into the raw character.
@@ -97,7 +98,7 @@ class TickTest(unittest.TestCase):
     def test_tick_without_an_install_exits_2(self) -> None:
         code, commands, err = self._tick({})
         self.assertEqual((code, commands), (EXIT_USAGE, []))
-        self.assertIn("run --mode install first", err)
+        self.assertIn("Reset Settings or Install", err)
 
     def test_tick_with_a_corrupt_state_exits_2_and_leaves_it(self) -> None:
         install_config(self.state_dir)
@@ -338,7 +339,7 @@ class TickTest(unittest.TestCase):
 
 
 class TickAlertTest(unittest.TestCase):
-    """A failure streak's start and end each send one notification through osascript."""
+    """A failure streak's start and end each send one desktop notification."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -364,13 +365,13 @@ class TickAlertTest(unittest.TestCase):
     def _tick(
         self, ping: RunResult, notify: RunResult = _SHOWN, platform: str = "darwin"
     ) -> tuple[int, list[list[str]], str]:
-        answers = {(FAKE_CLAUDE, "-p"): [ping], (OSASCRIPT, "-e"): [notify]}
+        answers = {(_OSASCRIPT, "-e"): [notify], (FAKE_CLAUDE, "-p"): [ping]}
         seams, runner, _out, err = make_seams(self.home, answers, platform=platform)
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
         return code, runner.commands(), err.getvalue()
 
     def _notifications(self, commands: list[list[str]]) -> list[list[str]]:
-        return [argv for argv in commands if argv[0] == OSASCRIPT]
+        return [argv for argv in commands if argv[0] == _OSASCRIPT]
 
     def test_the_failure_that_starts_a_streak_notifies_once(self) -> None:
         self._save_failures(11)
@@ -381,22 +382,27 @@ class TickAlertTest(unittest.TestCase):
             notification[-2:],
             [
                 _FAILING_TITLE,
-                "Claude CLI: 12 pings in a row have failed. Latest: exit 1: offline",
+                "Claude: no ping has got through in 12 tries. Latest: exit 1: offline",
             ],
         )
         self.assertEqual(err, "")
 
-    def test_a_streak_on_windows_warns_instead_of_notifying(self) -> None:
-        # No notification route on win32 yet. The tick still records and exits as
-        # usual, and its WARNING line says why (task.err.log with no console).
+    def test_win32_notifies_through_powershell_and_unsupported_warns(self) -> None:
         self._save_failures(11)
-        code, commands, err = self._tick(_OFFLINE, platform="win32")
-        self.assertEqual(code, EXIT_FAILED)
-        self.assertEqual(self._notifications(commands), [])
-        self.assertEqual(
-            err,
-            f"WARNING: could not show the alert notification: {UNSUPPORTED_ON_WIN32}\n",
+        ps_exe = powershell_path({"SYSTEMROOT": r"C:\Windows"})
+        answers = {(FAKE_CLAUDE, "-p"): [_OFFLINE], (ps_exe, "-NoProfile"): [_SHOWN]}
+        seams, runner, _out, err = make_seams(
+            self.home, answers, platform="win32", environ={"SYSTEMROOT": r"C:\Windows"}
         )
+        code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
+        self.assertEqual((code, err.getvalue()), (EXIT_FAILED, ""))
+        (call,) = [c for c in runner.calls if c.argv[0] == ps_exe]
+        assert call.env is not None
+        self.assertEqual(call.env["DESKTOP_NOTIFY_TITLE"], _FAILING_TITLE)
+        self.assertIn("in 12 tries", call.env["DESKTOP_NOTIFY_BODY"])
+        self._save_failures(11)
+        _, _, err2 = self._tick(_OFFLINE, platform="linux")
+        self.assertIn("not supported on linux", err2)
 
     def test_a_failure_inside_a_streak_does_not_notify(self) -> None:
         self._save_failures(12)
@@ -413,7 +419,7 @@ class TickAlertTest(unittest.TestCase):
             notification[-2:],
             [
                 _RECOVERED_TITLE,
-                "Claude CLI: a ping got through after 12 failures in a row.",
+                "Claude: a ping got through after 12 tries that did not.",
             ],
         )
 
@@ -461,7 +467,7 @@ class TickAlertTest(unittest.TestCase):
         # timeout, or kills the process, must never cost the record.
         self._save_failures(11)
         scripted = ScriptedRunner(
-            {(FAKE_CLAUDE, "-p"): [_OFFLINE], (OSASCRIPT, "-e"): [_SHOWN]}
+            {(FAKE_CLAUDE, "-p"): [_OFFLINE], (_OSASCRIPT, "-e"): [_SHOWN]}
         )
         seen: list[tuple[int, bool]] = []
 
@@ -471,7 +477,7 @@ class TickAlertTest(unittest.TestCase):
             env: Mapping[str, str] | None,
             cwd: Path | None,
         ) -> RunResult:
-            if argv[0] == OSASCRIPT:
+            if argv[0] == _OSASCRIPT:
                 seen.append(
                     (
                         load_state(self.state_dir)

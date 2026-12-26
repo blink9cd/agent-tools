@@ -169,6 +169,145 @@ class ParsePingOutputTest(unittest.TestCase):
         outcome = parse_ping_output(stream(line, SUCCESS_RESULT))
         self.assertEqual((outcome.kind, outcome.resets_at), (OUTCOME_OK, None))
 
+    def test_unified_five_hour_without_rate_limit_type_is_accepted(self) -> None:
+        line = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "unifiedWindows": {"five_hour": {"resetsAt": RESET_EPOCH}},
+                },
+            }
+        )
+        outcome = parse_ping_output(stream(line, SUCCESS_RESULT))
+        self.assertEqual((outcome.kind, outcome.resets_at), (OUTCOME_OK, RESET_AT))
+
+    def test_non_five_hour_rate_limit_event_does_not_clobber_five_hour_reset(
+        self,
+    ) -> None:
+        seven_day_rejected = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "resetsAt": RESET_EPOCH + 86400,
+                    "rateLimitType": "seven_day",
+                },
+            }
+        )
+        seven_day_rejected_with_unified = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "resetsAt": RESET_EPOCH + 86400,
+                    "rateLimitType": "seven_day",
+                    "unifiedWindows": {
+                        "five_hour": {"resetsAt": RESET_EPOCH + 3600},
+                        "seven_day": {"resetsAt": RESET_EPOCH + 86400},
+                    },
+                },
+            }
+        )
+        seven_day_allowed_with_unified = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "resetsAt": RESET_EPOCH + 86400,
+                    "rateLimitType": "seven_day",
+                    "unifiedWindows": {
+                        "five_hour": {"resetsAt": RESET_EPOCH + 3600},
+                        "seven_day": {"resetsAt": RESET_EPOCH + 86400},
+                    },
+                },
+            }
+        )
+        seven_day_allowed_with_null_unified = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "resetsAt": RESET_EPOCH + 86400,
+                    "rateLimitType": "seven_day",
+                    "unifiedWindows": {
+                        "five_hour": {"resetsAt": None},
+                        "seven_day": {"resetsAt": RESET_EPOCH + 86400},
+                    },
+                },
+            }
+        )
+        seven_day_rejected_with_null_unified = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "resetsAt": RESET_EPOCH + 86400,
+                    "rateLimitType": "seven_day",
+                    "unifiedWindows": {
+                        "five_hour": {"resetsAt": None},
+                        "seven_day": {"resetsAt": RESET_EPOCH + 86400},
+                    },
+                },
+            }
+        )
+        unknown_window = json.dumps(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "resetsAt": RESET_EPOCH + 86400,
+                },
+            }
+        )
+        non_object_info = json.dumps(
+            {"type": "rate_limit_event", "rate_limit_info": "seven_day"}
+        )
+        for label, trailing in (
+            ("seven_day allowed", _bare_rate_limit("seven_day")),
+            ("seven_day rejected", seven_day_rejected),
+            ("seven_day rejected + unified 5h", seven_day_rejected_with_unified),
+            (
+                "seven_day rejected + null unified 5h",
+                seven_day_rejected_with_null_unified,
+            ),
+            (
+                "seven_day allowed + null unified 5h",
+                seven_day_allowed_with_null_unified,
+            ),
+            ("missing window type", unknown_window),
+            ("non-object info", non_object_info),
+        ):
+            with self.subTest(trailing=label):
+                text = stream(
+                    rate_limit_line("allowed", RESET_EPOCH), trailing, SUCCESS_RESULT
+                )
+                outcome = parse_ping_output(text)
+                self.assertEqual(
+                    (outcome.kind, outcome.resets_at), (OUTCOME_OK, RESET_AT)
+                )
+
+        # A rejected five_hour window followed by an allowed seven_day stays limited,
+        # even when the trailing seven_day event embeds unifiedWindows.five_hour.
+        for label, trailing in (
+            ("bare seven_day allowed", _bare_rate_limit("seven_day")),
+            ("seven_day allowed + unified 5h", seven_day_allowed_with_unified),
+            (
+                "seven_day allowed + null unified 5h",
+                seven_day_allowed_with_null_unified,
+            ),
+        ):
+            with self.subTest(limited_trailing=label):
+                limited_then_weekly = stream(
+                    rate_limit_line("rejected", RESET_EPOCH),
+                    trailing,
+                    ERROR_RESULT,
+                )
+                outcome = parse_ping_output(limited_then_weekly)
+                self.assertEqual(
+                    (outcome.kind, outcome.resets_at), (OUTCOME_LIMITED, RESET_AT)
+                )
+
 
 class DescribeLastEventTest(unittest.TestCase):
     """How far a ping that never finished got, named by the last event it wrote."""

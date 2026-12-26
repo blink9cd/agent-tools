@@ -61,8 +61,8 @@ private func buildMenu(
   #expect(offMenu.light == .off)
   #expect(offMenu.bar == BarState(count: nil, dot: nil))
   #expect(offMenu.badge == "Off")
-  #expect(offMenu.healthRow?.light == .off)
-  #expect(offMenu.healthRow?.detail == "Off")
+  #expect(offMenu.healthRows.map(\.light) == [.off])
+  #expect(offMenu.healthRows.map(\.detail) == ["Off"])
   #expect(offMenu.pingNowEnabled)
 
   let noTargets = buildMenu(
@@ -72,7 +72,7 @@ private func buildMenu(
   #expect(noTargets.light == .off)
   #expect(noTargets.bar == BarState(count: nil, dot: nil))
   #expect(noTargets.badge == "Off")
-  #expect(noTargets.targetRows.isEmpty)
+  #expect(noTargets.usageGroups.isEmpty)
 }
 
 private let sampleSignedOut = TargetStateSnapshot(
@@ -108,18 +108,19 @@ private let sampleHealthy = TargetStateSnapshot(
   #expect(ignored.light == .good)
   #expect(ignored.bar == BarState(count: nil, dot: nil))
   #expect(ignored.badge == "Open · 2h 15m")
-  #expect(ignored.healthRow == nil)
-  #expect(ignored.targetRows.count == 1)
-  #expect(ignored.targetRows[0].label == "Claude")
-  #expect(ignored.targetRows[0].value == "Open · 2h 15m")
+  #expect(ignored.healthRows.isEmpty)
+  #expect(ignored.usageGroups.map(\.id) == [PrimerTargets.claude])
 
   let failedSingle = buildMenu(state: .loaded(makeState([PrimerTargets.claude: sampleFailing])))
   #expect(failedSingle.light == .failed)
   #expect(failedSingle.badge == "Failing (12)")
+  #expect(failedSingle.healthRows.map(\.light) == [.failed])
+  #expect(failedSingle.healthRows.map(\.name) == ["Claude"])
+  #expect(failedSingle.healthRows.map(\.detail) == ["Failing (12)"])
 
   let signedOutOnly = buildMenu(state: .loaded(makeState([PrimerTargets.claude: sampleSignedOut])))
   #expect(signedOutOnly.light == .attention)
-  #expect(signedOutOnly.bar == BarState(count: nil, dot: .attention))
+  #expect(signedOutOnly.bar == BarState(count: "1", dot: .attention))
   #expect(signedOutOnly.badge == "Paused (signed out)")
 
   let oneFailure = buildMenu(
@@ -150,9 +151,11 @@ private let sampleHealthy = TargetStateSnapshot(
     config: .loaded(
       makeConfig(enabled: [PrimerTargets.claude, PrimerTargets.agyGemini, PrimerTargets.agy3P])))
   #expect(failedAgg.light == .failed)
-  #expect(failedAgg.bar == BarState(count: nil, dot: .failed))
-  #expect(failedAgg.badge == "3P 5h: Failing (12)")
-  #expect(failedAgg.healthRow?.light == .failed)
+  #expect(failedAgg.bar == BarState(count: "\(failedAgg.healthRows.count)", dot: .failed))
+  #expect(failedAgg.badge == "Antigravity other models: Failing (12)")
+  #expect(failedAgg.healthRows.last?.name == "Antigravity other models")
+  #expect(failedAgg.healthRows.last?.detail == "Failing (12)")
+  #expect(failedAgg.barSpoken.hasSuffix(": Antigravity other models: Failing (12)"))
 
   let attentionMulti = buildMenu(
     state: .loaded(
@@ -162,7 +165,9 @@ private let sampleHealthy = TargetStateSnapshot(
       ])),
     config: .loaded(makeConfig(enabled: [PrimerTargets.claude, PrimerTargets.agyGemini])))
   #expect(attentionMulti.light == .attention)
-  #expect(attentionMulti.badge == "Gemini 5h: Paused (signed out)")
+  #expect(attentionMulti.badge == "Gemini: Paused (signed out)")
+  #expect(attentionMulti.healthRows.first?.name == "Gemini")
+  #expect(attentionMulti.healthRows.first?.detail == "Paused (signed out)")
 
   let sparseState = buildMenu(state: .loaded(PrimerStateSnapshot(targets: [:])))
   #expect(sparseState.light == .good)
@@ -188,12 +193,14 @@ private let sampleHealthy = TargetStateSnapshot(
     config: .loaded(makeConfig(enabled: [PrimerTargets.agyGemini, PrimerTargets.agy3P])))
   #expect(menu.light == .good)
   #expect(menu.bar == BarState(count: nil, dot: nil))
-  #expect(menu.healthRow == nil)
+  #expect(menu.healthRows.isEmpty)
   #expect(menu.badge == "Weekly paused")
-  #expect(menu.targetRows.map(\.label) == ["Gemini 5h", "3P 5h"])
-  #expect(menu.targetRows[0].value == "Weekly paused · wk 0%")
-  #expect(menu.targetRows[1].value == "Weekly paused")
-  #expect(!menu.targetRows[0].warn)
+  #expect(menu.usageGroups.map(\.name) == ["Gemini", "Antigravity other models"])
+  #expect(
+    menu.usageGroups.compactMap(\.rows.last) == [
+      UsageRow(label: "Pings", value: "Weekly paused · wk 0%"),
+      UsageRow(label: "Pings", value: "Weekly paused"),
+    ])
 }
 
 @Test func weeklyGuardedTakesPrecedenceOverPriorConsecutiveFailures() {
@@ -214,15 +221,16 @@ private let sampleHealthy = TargetStateSnapshot(
     config: .loaded(makeConfig(enabled: [PrimerTargets.agyGemini, PrimerTargets.agy3P])))
   #expect(menu.light == .good)
   #expect(menu.bar == BarState(count: nil, dot: nil))
-  #expect(menu.healthRow == nil)
+  #expect(menu.healthRows.isEmpty)
   #expect(menu.badge == "Weekly paused")
-  #expect(menu.targetRows[0].value == "Weekly paused · wk 15%")
-  #expect(menu.targetRows[1].value == "Weekly paused")
-  #expect(!menu.targetRows[0].warn)
-  #expect(!menu.targetRows[1].warn)
+  #expect(
+    menu.usageGroups.compactMap(\.rows.last) == [
+      UsageRow(label: "Pings", value: "Weekly paused · wk 15%"),
+      UsageRow(label: "Pings", value: "Weekly paused"),
+    ])
 }
 
-@Test func quotaRowsFormatRemainingTimeAndPercentages() {
+@Test func severalOpenWindowsShowTheSoonestEnd() {
   let gemini = TargetStateSnapshot(
     windowEndsAt: baseNow.addingTimeInterval(4 * 3600 + 12 * 60),
     windowEndSource: "quota",
@@ -251,31 +259,25 @@ private let sampleHealthy = TargetStateSnapshot(
       makeConfig(enabled: [PrimerTargets.claude, PrimerTargets.agyGemini, PrimerTargets.agy3P])))
   #expect(menu.light == .good)
   #expect(menu.bar == BarState(count: nil, dot: nil))
-  #expect(menu.targetRows[0].value == "Open · 3h 42m · wk 75%")
-  #expect(menu.targetRows[1].value == "Open · 4h 12m · 96% (wk 88%)")
-  #expect(menu.targetRows[2].value == "Open · 3h · 50%")
   #expect(menu.badge == "Open · 3h")
-  #expect(
-    menu.targetToggles.map(\.label) == [
-      "Claude CLI", "Antigravity Gemini (5h)", "Antigravity 3P (5h)",
-    ])
-  #expect(menu.targetToggles.map(\.enabled) == [true, true, true])
+  #expect(menu.pingToggles.map(\.enabled) == [true, true, true])
 }
 
-@Test func corruptAndMissingStatesAndScheduleLines() {
+@Test func corruptAndMissingStatesAndChecksLines() {
   let corruptState = buildMenu(state: .unreadable("state file malformed"))
   #expect(corruptState.light == .failed)
-  #expect(corruptState.bar == BarState(count: nil, dot: .failed))
-  #expect(corruptState.badge == "State unreadable")
+  #expect(corruptState.bar == BarState(count: "1", dot: .failed))
+  #expect(corruptState.badge == "State file unreadable")
 
   let corruptConfig = buildMenu(state: .missing, config: .unreadable("config file malformed"))
   #expect(corruptConfig.light == .failed)
-  #expect(corruptConfig.badge == "State unreadable")
+  #expect(corruptConfig.badge == "Settings file unreadable")
+  #expect(corruptConfig.statusRows[0].label == "Checks")
   #expect(corruptConfig.statusRows[0].value == "Unreadable")
 
   let missingState = buildMenu(state: .missing)
   #expect(missingState.light == .attention)
-  #expect(missingState.bar == BarState(count: nil, dot: .attention))
+  #expect(missingState.bar == BarState(count: "1", dot: .attention))
   #expect(missingState.badge == "No state yet")
 
   let futureStart = makeConfig(start: baseNow.addingTimeInterval(3600))
@@ -284,11 +286,13 @@ private let sampleHealthy = TargetStateSnapshot(
     config: .loaded(futureStart))
   #expect(waiting.light == .good)
   #expect(waiting.badge == "Waiting")
+  #expect(waiting.statusRows[0].label == "Checks")
   #expect(waiting.statusRows[0].value.hasPrefix("Starts "))
 
   let multiWaiting = buildMenu(
     state: .loaded(makeState([:])),
     config: .loaded(makeConfig(enabled: [PrimerTargets.claude, PrimerTargets.agyGemini])))
+  #expect(multiWaiting.statusRows[0].label == "Checks")
   #expect(multiWaiting.light == .good)
   #expect(multiWaiting.badge == "Waiting")
 }
@@ -302,6 +306,14 @@ private let sampleHealthy = TargetStateSnapshot(
   #expect(menu.badge == "Pinging…")
   #expect(!menu.pingNowEnabled)
   #expect(menu.barSpoken == "Usage Window Primer: Pinging…")
+
+  // The badge says that a run is going, whatever is wrong.
+  let failing = buildMenu(
+    state: .loaded(makeState([PrimerTargets.agyGemini: sampleFailing])),
+    config: .loaded(makeConfig(enabled: [PrimerTargets.claude, PrimerTargets.agyGemini])),
+    pingInFlight: true)
+  // A check that is running does not take the row, and its button, away.
+  #expect(failing.healthRows.map(\.name) == ["Gemini"])
 
   let disabledBySettings = buildMenu(
     state: .loaded(makeState([PrimerTargets.claude: open])), canRunCommands: false)

@@ -31,7 +31,8 @@ from _fakes import (  # noqa: E402 - same bootstrap
     rate_limit_line,
     stream,
 )
-from failure_alert import OSASCRIPT, alert_for_transition  # noqa: E402 - same bootstrap
+from failure_alert import alert_for_transition  # noqa: E402 - same bootstrap
+from desktop_notify import OSASCRIPT  # noqa: E402 - failure_alert's bootstrap
 from launch_agent import ID_COMMAND, LAUNCHCTL  # noqa: E402 - same bootstrap
 from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
@@ -188,6 +189,7 @@ class AuthRunnerAndProbeTest(unittest.TestCase):
         )
         self.assertIs(res_true.logged_in, True)
         self.assertEqual(runner_true.calls[0].timeout, AUTH_STATUS_TIMEOUT_SECONDS)
+        self.assertEqual(AUTH_STATUS_TIMEOUT_SECONDS, 120.0)
         assert runner_true.calls[0].env is not None
         self.assertNotIn("ANTHROPIC_API_KEY", runner_true.calls[0].env)
 
@@ -205,7 +207,7 @@ class AuthRunnerAndProbeTest(unittest.TestCase):
             {
                 (FAKE_CLAUDE, "auth"): [
                     (1, '{"loggedIn": true}\n', "weird error"),
-                    (124, "", "timed out after 30s"),
+                    (124, "", "timed out after 120s"),
                 ]
             }
         )
@@ -306,9 +308,7 @@ class SignedOutAlertTransitionTest(unittest.TestCase):
         )
         alert = alert_for_transition(streak, paused, "OAuth expired")
         assert alert is not None
-        self.assertIn(
-            "Usage window primer paused: Claude CLI is signed out", alert.message
-        )
+        self.assertIn("Usage window primer paused: Claude is signed out", alert.message)
         self.assertIsNone(alert_for_transition(paused, paused, ""))
 
     def test_recovering_from_signed_out_to_ok_or_limited_alerts_resumed(self) -> None:
@@ -331,7 +331,7 @@ class SignedOutAlertTransitionTest(unittest.TestCase):
         at_limit = TargetState(None, None, None, FIXED_NOW, OUTCOME_FAILED, 12, None)
         streak_alert = alert_for_transition(before, at_limit, "offline")
         assert streak_alert is not None
-        self.assertIn("12 pings in a row", streak_alert.message)
+        self.assertIn("in 12 tries", streak_alert.message)
 
 
 class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
@@ -484,10 +484,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
         html = render_status_html(
             _CONFIG,
             state,
-            [
-                "2026-01-01T12:00:00+00:00 claude signed_out "
-                "window_ends_at=none OAuth expired"
-            ],
+            ["2026-01-01T12:00:00Z claude signed_out window_ends_at=none OAuth"],
             now=FIXED_NOW,
             state_dir_label="~/.usage_window_primer",
         )

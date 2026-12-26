@@ -39,7 +39,9 @@ On a system whose `python3` is older than 3.12, such as stock macOS, create the 
 with `python3.12 -m venv .venv` instead.
 
 The tools themselves use only the standard library; the `test` extra installs Hypothesis,
-which the test suites need. `remote_session_reviver` needs no Python at all.
+which the test suites need. The `remote_session_reviver` scheduled task runs inside the
+Claude desktop app with no Python; its optional `remote_session_reviver.py` helper uses
+Python 3.12 or newer (standard library only).
 
 ## usage_window_primer
 
@@ -55,8 +57,9 @@ fresh window is already running when you return.
   Code CLI) for `claude`, and `agy` (Antigravity CLI) for `agy_gemini` and `agy_3p`.
 - Python 3.12 or newer. The stock `python3` on macOS is too old; install 3.12 or newer,
   for example from python.org or Homebrew, and make the venv in *Install* with it.
-- Windows: a Task Scheduler backend is included but has not been run on a Windows machine
-  yet. Treat it as untested.
+- Windows: a Task Scheduler backend is included. Its live smoke test (registering, reading
+  back, and removing a probe task) passed on Windows 11 Pro with Python 3.14 (2026-12-23);
+  no real install and no live tick have run on Windows yet.
 
 ### Install
 
@@ -68,23 +71,43 @@ python usage_window_primer/usage_window_primer.py --mode status
 By default `--mode install` enables `claude`. Pass repeatable `--enable` flags (for
 example `--enable claude --enable agy_gemini --enable agy_3p`) to choose targets at
 install, or toggle any target later without reloading the scheduler via
-`--mode set-target --target <id> --state on|off`.
+`--mode set-target --target <id> --state on|off`. `agy_3p` is Antigravity's quota for models
+other than Gemini; the tool names it after the models Antigravity lists, for example
+`Antigravity Claude`.
+
+Seeing usage is a separate setting from sending pings:
+`--mode set-target --target <id> --show-usage on|off` reads a target's remaining 5-hour and
+weekly quota without sending a message or opening a window. The Claude read uses an
+undocumented part of `claude -p /usage`, observed on CLI 2.1.326, so a CLI update may stop it;
+pings do not depend on it. Install sets both settings to match `--enable`.
 
 Install writes a launchd user agent and loads it, recording the absolute paths of the
 interpreter it ran under (the venv's), the script, and the CLI executable(s) (`claude` /
 `agy`) for the enabled targets. If any of them moves, or
 the venv is deleted, run install again. From then on macOS runs the tool every few
-minutes, on wake and at login, with no terminal or app open. `--mode uninstall` removes
-the agent and keeps the recorded state. Every option, the exit codes, and what each run
-records are in [`usage_window_primer/usage_window_primer.md`](usage_window_primer/usage_window_primer.md).
+minutes, on wake, and at login, with no terminal or app open. `--mode doctor` runs preflight
+checks (table or JSON), `--mode set-config` updates settings atomically without resetting
+targets, `--mode apply-schedule` reapplies the OS scheduler from `config.json`,
+`--mode set-state-aside` and `--mode reset-config` recover unreadable files safely, and
+`--mode uninstall` removes the agent while keeping the recorded state. Every option, the exit
+codes, and what each run records are in
+[`usage_window_primer/usage_window_primer.md`](usage_window_primer/usage_window_primer.md).
 
 ### Optional macOS menu-bar tray
 
-An optional native Swift menu-bar tray (`usage_window_primer_menubar`) shows each
-enabled target's 5-hour window, remaining 5-hour and weekly quota (for Antigravity targets),
-schedule, and aggregate health, and provides actions to open the HTML status window, open
-the log, trigger a ping now (for all enabled targets), toggle
-individual targets (`--mode set-target`), and toggle the primer agent or Start at login.
+![Usage Window Primer macOS menu-bar tray showing 5-hour and weekly quota status](docs/primer-tray.webp)
+
+An optional native Swift menu-bar tray (`usage_window_primer_menubar`) shows each target's
+remaining 5-hour and weekly quota with its reset time, in one aligned group per target, plus
+how often the agent checks and the pings' health. It says so when a CLI is signed out. It can
+open the HTML status window and the log, trigger a ping now (for all targets with pings on,
+passing `--retry-usage` to retry failed or timed-out Claude usage reads immediately), switch
+usage and pings on or off for each target separately, and toggle the primer agent or Start at
+login. It also includes an in-app **Doctor / Preflight** window with inline recovery actions
+(plus `Repair Settings` when the tray's own `settings.json` is unavailable) and an **Edit
+Settings** window with save-time validation, atomic delta saves, CLI path detection and picker,
+and scheduler lifecycle controls (**Install / Reinstall**, **Apply Schedule**, and
+**Uninstall Scheduler**).
 It needs macOS 14 or newer, Python 3.12 or newer, Xcode or the Xcode Command
 Line Tools (`swift` and `codesign`), and a code-signing certificate in your keychain (a
 self-signed Code Signing certificate from Keychain Access → Certificate Assistant works).
@@ -144,8 +167,11 @@ reset time is missing, the tool falls back to the ping time plus five hours.
 - Nothing runs while the machine is asleep or off; the catch-up ping goes out on wake or
   login.
 - A ping can run slowly under launchd; it is bounded at 120 seconds and retried.
-- After 12 failed pings in a row it shows a notification. That notification has not yet
-  been confirmed live under launchd, and it is macOS-only.
+- After 12 pings in a row that did not get through, whether they failed or timed out, it
+  shows a notification through `desktop_notify` (`osascript` on macOS, Windows PowerShell
+  5.1 toasts on Windows). The `desktop_notify` toast smoke check passed on Windows 11 Pro
+  (2026-12-23); the primer's 12-try alert notification has not yet been confirmed live under
+  launchd.
 
 ### Use at your own risk
 
@@ -156,7 +182,7 @@ terms before you install it. It is provided as-is, with no warranty.
 
 | | usage_window_primer | CCLimitPing | goodmorning-claude, claude-session-refresh | Claude Code routines |
 | --- | --- | --- | --- | --- |
-| Runs on | your Mac (launchd) | your machine | GitHub Actions | Anthropic's cloud |
+| Runs on | your Mac (launchd) or Windows (Task Scheduler; probe-tested) | your machine | GitHub Actions | Anthropic's cloud |
 | Runs with the machine off | no | no | yes | yes |
 | Handles your OAuth token itself | no: `claude` does | yes: reads it from the Keychain | yes: stored as a GitHub secret | no: first-party |
 | Where the window end comes from | the ping's `rate_limit_event` (observed, undocumented) | the `api/oauth/usage` endpoint (undocumented) | not surveyed | not surveyed |
@@ -165,7 +191,7 @@ terms before you install it. It is provided as-is, with no warranty.
 | Install | clone, Python 3.12 or newer | `curl \| sh` or a prebuilt binary | a GitHub Actions workflow | built in |
 
 Choose this tool if you want nothing to read or store your OAuth token and everything to
-stay on your Mac; choose a cloud option if the machine is often off.
+stay on your machine; choose a cloud option if the machine is often off.
 
 ## remote_session_reviver
 
@@ -182,10 +208,13 @@ brings its Remote Control back.
 
 ### Install
 
-1. Make the task's folder first, so the app's folder picker can select it:
+1. Preview and install the task folder and `SKILL.md` atomically with
+   `remote_session_reviver.py` (requires Python 3.12 or newer; `--mode install-skill` runs a
+   dry-run preview until `--apply` is passed):
 
    ```bash
-   mkdir -p "$HOME/.claude/scheduled-tasks/remote-session-reviver"
+   python remote_session_reviver/remote_session_reviver.py --mode install-skill
+   python remote_session_reviver/remote_session_reviver.py --mode install-skill --apply
    ```
 
 2. In the app's **Code** tab, open **Scheduled**, create a task named `remote-session-reviver`, and
@@ -196,13 +225,14 @@ brings its Remote Control back.
    - Model: Haiku.
    - Folder: the task's own folder, `~/.claude/scheduled-tasks/remote-session-reviver`, the one
      step 1 made.
-3. Copy this folder's `SKILL.md` over the task's prompt:
+
+3. Confirm at any time that the installed `SKILL.md` matches this folder's copy:
 
    ```bash
-   cp remote_session_reviver/SKILL.md "$HOME/.claude/scheduled-tasks/remote-session-reviver/SKILL.md"
+   python remote_session_reviver/remote_session_reviver.py --mode check-skill
    ```
 
-The full steps, including how to reach the hidden `~/.claude` folder in the picker, are in
+The full steps, including CLI options and sync details, are in
 [`remote_session_reviver/remote_session_reviver.md`](remote_session_reviver/remote_session_reviver.md).
 
 ### What a run does and costs
@@ -240,8 +270,11 @@ pins, each suite runs from its own folder's test file:
 ```bash
 python usage_window_primer/test_usage_window_primer.py
 python usage_window_primer_menubar/test_menubar.py
+python remote_session_reviver/test_remote_session_reviver.py
+python agent_scheduler/test_agent_scheduler.py
 python atomic_write/test_atomic_write.py
 python bounded_run/test_bounded_run.py
+python desktop_notify/test_desktop_notify.py
 python help_formatter/test_help_formatter.py
 python inkscape_locate/test_inkscape_locate.py
 python launchd_agent/test_launchd_agent.py
@@ -250,8 +283,10 @@ python menubar_kit/test_menubar_kit.py
 python nested_checkout/test_nested_checkout.py
 python os_schedule_gen/test_os_schedule_gen.py
 python pyproject_config/test_pyproject_config.py
+python schtasks_agent/test_schtasks_agent.py
 python signed_app/test_signed_app.py
 python status_page_kit/test_status_page_kit.py
+python status_report/test_status_report.py
 python stdio_utf8/test_stdio_utf8.py
 python swift_gate/test_swift_gate.py
 python tool_subdirs/test_tool_subdirs.py

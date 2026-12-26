@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import plistlib
 import sys
 import unittest
@@ -9,6 +10,7 @@ from unittest import mock
 
 import _uwp_fixtures as fx
 import mk_bundle
+import sa_notarize
 import uwp_bundle
 import uwp_icon
 
@@ -88,6 +90,86 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(code, 0)
         codesign_calls = [c for c in self.kit.tools.calls if c[0] == "codesign"]
         self.assertTrue(codesign_calls)
+
+    @unittest.skipIf(
+        sys.platform == "win32", "building a macOS .app bundle needs POSIX"
+    )
+    def test_portable_build_writes_homebrew_runtime_and_notarizes(self) -> None:
+        self.kit.write_identity()
+        package = uwp_bundle.package_dir(self.kit.host)
+        fake_result = sa_notarize.NotarizeResult(
+            zip_path=self.out_dir / f"{self.kit.layout.app_name}.zip",
+            sha256="b" * 64,
+            submission_id="sub-456",
+        )
+        with mock.patch.object(
+            sa_notarize, "notarize_bundle", return_value=fake_result
+        ) as mocked:
+            code = uwp_bundle.run_build(
+                self.kit.host,
+                self.kit.layout,
+                package,
+                self.out_dir,
+                sign=True,
+                portable_formula="agent-tools",
+                secure_timestamp=True,
+                notarize_profile="release-profile",
+            )
+        self.assertEqual(code, 0)
+        bundle = self.out_dir / self.kit.layout.app_name
+        runtime_path = (
+            bundle / "Contents" / "Resources" / mk_bundle.HOMEBREW_RUNTIME_RESOURCE
+        )
+        self.assertEqual(
+            json.loads(runtime_path.read_text(encoding="utf-8")),
+            {
+                "formula": "agent-tools",
+                "python_rel": uwp_bundle.PORTABLE_PYTHON_REL,
+                "script_rel": uwp_bundle.PORTABLE_SCRIPT_REL,
+                "scripts": {"primer": uwp_bundle.PORTABLE_PRIMER_SCRIPT_REL},
+            },
+        )
+        (sign_call,) = [c for c in self.kit.tools.calls if "--sign" in c]
+        self.assertIn("--timestamp", sign_call)
+        mocked.assert_called_once()
+        self.assertIn("notarized", self.kit.out.getvalue())
+
+    @unittest.skipIf(
+        sys.platform == "win32", "building a macOS .app bundle needs POSIX"
+    )
+    def test_notarize_requires_sign_and_secure_timestamp(self) -> None:
+        package = uwp_bundle.package_dir(self.kit.host)
+        with self.assertRaises(mk_bundle.Refused):
+            uwp_bundle.run_build(
+                self.kit.host,
+                self.kit.layout,
+                package,
+                self.out_dir,
+                sign=False,
+                secure_timestamp=True,
+                notarize_profile="release-profile",
+            )
+        with self.assertRaises(mk_bundle.Refused):
+            uwp_bundle.run_build(
+                self.kit.host,
+                self.kit.layout,
+                package,
+                self.out_dir,
+                sign=True,
+                secure_timestamp=False,
+                notarize_profile="release-profile",
+            )
+        with self.assertRaises(mk_bundle.Refused):
+            uwp_bundle.run_build(
+                self.kit.host,
+                self.kit.layout,
+                package,
+                self.out_dir,
+                sign=True,
+                secure_timestamp=True,
+                notarize_profile="-bad-profile",
+            )
+        self.assertEqual(self.kit.tools.calls, [])
 
 
 if __name__ == "__main__":

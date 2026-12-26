@@ -5,8 +5,11 @@ from __future__ import annotations
 import dataclasses
 import plistlib
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import _uwp_fixtures as fx
+import launchd_agent
 import uwp_status
 
 
@@ -73,6 +76,14 @@ class StatusTest(unittest.TestCase):
             report.reasons,
         )
 
+    def test_an_absent_agent_whose_switch_read_was_late_exits_75(self) -> None:
+        # Nobody knows whether it is broken or switched off, so it is slow, not a fault.
+        self.kit.put_app()
+        self.kit.launchd.loaded.clear()
+        self.kit.hanging.add("print-disabled")
+        report = uwp_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, launchd_agent.EXIT_TIMED_OUT)
+
     def test_no_app_dir_skips_legacy_check(self) -> None:
         layout = dataclasses.replace(self.kit.layout, app_dir=None)
         self.kit.layout = layout
@@ -80,6 +91,24 @@ class StatusTest(unittest.TestCase):
         self.kit.put_app()
         report = uwp_status.gather_status(self.kit.host, layout)
         self.assertEqual(report.exit_code, 0, report.reasons)
+
+    def test_read_settings_refuses_reparse_oversized_and_recursion(self) -> None:
+        self.kit.put_app()
+        settings_file = self.kit.paths.settings_file
+        reparse = mock.MagicMock()
+        reparse.st_mode = 0o100600
+        reparse.st_file_attributes = 0x400
+        with mock.patch.object(Path, "lstat", return_value=reparse):
+            self.assertIsNone(uwp_status._read_settings(settings_file))
+
+        settings_file.write_bytes(b"{" + b" " * (64 * 1024) + b"}")
+        self.assertIsNone(uwp_status._read_settings(settings_file))
+
+        self.kit.write_settings({"format": 1})
+        with mock.patch.object(
+            uwp_status.json, "loads", side_effect=RecursionError("too deep")
+        ):
+            self.assertIsNone(uwp_status._read_settings(settings_file))
 
 
 if __name__ == "__main__":

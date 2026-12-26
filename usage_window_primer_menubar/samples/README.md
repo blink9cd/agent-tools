@@ -5,8 +5,11 @@ home directory or launchd:
 
 - `layout.json`: a copy of the tray's layout contract (base keys, `app_dir`, `primer_label`,
   and `state_dir`).
-- `state.json`: a healthy `usage_window_primer` state file with an open five-hour window.
-- `config.json`: the matching `usage_window_primer` configuration file.
+- `state.json`: a `usage_window_primer` state file with healthy pings, an open five-hour
+  window, and one of each usage read: signed out (Claude), good (Gemini), and timed out with
+  earlier limits kept (Antigravity Claude). Every number is invented.
+- `config.json`: the matching `usage_window_primer` configuration file. All three targets show
+  usage; Antigravity Claude is sent no pings.
 
 ## Hand check
 

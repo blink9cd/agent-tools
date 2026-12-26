@@ -29,7 +29,10 @@ from _fakes import (  # noqa: E402 - same bootstrap
     rate_limit_line,
     stream,
 )
-from failure_alert import OSASCRIPT  # noqa: E402 - same bootstrap
+import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
+import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+
+OSASCRIPT = desktop_notify.OSASCRIPT
 from state_store import (  # noqa: E402 - same bootstrap
     LOG_FILENAME,
     TargetState,
@@ -261,7 +264,7 @@ class MultiTargetTickTest(unittest.TestCase):
         self.assertEqual(commands, [[FAKE_AGY, "usage", "--json"]])
         gem = load_state(self.state_dir).targets["agy_gemini"]
         self.assertEqual(gem.last_outcome, "weekly_guarded")
-        self.assertEqual(gem.consecutive_failures, 4)
+        self.assertEqual(gem.consecutive_failures, 0)
         self.assertEqual(gem.weekly_remaining, 0.25)
         self.assertIsNone(gem.window_ends_at)
         log = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")

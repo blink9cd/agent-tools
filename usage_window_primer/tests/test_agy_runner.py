@@ -58,7 +58,12 @@ class AgyCommandTest(unittest.TestCase):
                 AGY_PRINT_TIMEOUT_ARG,
             ],
         )
-        self.assertEqual(AGY_PRINT_TIMEOUT_ARG, "110s")
+        # The CLI's own limit is past the runner's, so the runner's is the one that fires
+        # and a slow ping is known as slow.
+        self.assertEqual(AGY_PRINT_TIMEOUT_ARG, "150s")
+        self.assertGreater(
+            float(AGY_PRINT_TIMEOUT_ARG.removesuffix("s")), AGY_PING_TIMEOUT_SECONDS
+        )
 
 
 class AgyRunnerTest(unittest.TestCase):
@@ -88,7 +93,7 @@ class AgyRunnerTest(unittest.TestCase):
         snapshot = run_agy_usage(runner, _AGY, cwd=_STATE_DIR, now=_NOW)
         (call,) = runner.calls
         self.assertEqual(call.argv, [_AGY, "usage", "--json"])
-        self.assertEqual(call.timeout, 30.0)
+        self.assertEqual(call.timeout, 120.0)
         self.assertEqual(call.timeout, AGY_USAGE_TIMEOUT_SECONDS)
         self.assertIsNone(call.env)
         self.assertEqual(call.cwd, _STATE_DIR)
@@ -119,7 +124,7 @@ class AgyRunnerTest(unittest.TestCase):
                 "--output-format",
                 "json",
                 "--print-timeout",
-                "110s",
+                "150s",
             ],
         )
         self.assertEqual(call.timeout, 120.0)

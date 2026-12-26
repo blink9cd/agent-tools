@@ -23,6 +23,8 @@ from state_store import (  # noqa: E402 - same bootstrap
     save_config,
 )
 from status_html import STATUS_HTML_FILENAME  # noqa: E402 - same bootstrap
+from tick_lock import LOCK_FILENAME, tick_lock  # noqa: E402 - same bootstrap
+from tick_mode import EXIT_SKIPPED  # noqa: E402 - same bootstrap
 from usage_window_primer import EXIT_OK, EXIT_USAGE, main  # noqa: E402 - same bootstrap
 
 _OK: RunResult = (0, "", "")
@@ -33,6 +35,7 @@ def _launchd_answers() -> dict[tuple[str, str], list[RunResult]]:
     return {
         (ID_COMMAND, "-u"): [(0, "501\n", "")],
         (LAUNCHCTL, "bootout"): [_OK],
+        (LAUNCHCTL, "enable"): [_OK],
         (LAUNCHCTL, "bootstrap"): [_OK],
         (LAUNCHCTL, "print"): [_NOT_FOUND, _OK],
     }
@@ -199,7 +202,7 @@ class MultiTargetInstallAndSetTargetTest(unittest.TestCase):
             ),
             EXIT_USAGE,
         )
-        self.assertIn("run --mode install first", err.getvalue())
+        self.assertIn("Reset Settings or Install", err.getvalue())
 
         install_config(
             self.state_dir, enabled=("claude",), claude_path=str(self.claude)
@@ -422,6 +425,60 @@ class MultiTargetInstallAndSetTargetTest(unittest.TestCase):
                 )
                 self.assertEqual(code, EXIT_USAGE, err.getvalue())
                 self.assertIn("agy is not on PATH", err.getvalue())
+
+    def test_set_target_skips_without_mutating_config_while_tick_lock_is_held(
+        self,
+    ) -> None:
+        install_config(
+            self.state_dir, enabled=("claude",), claude_path=str(self.claude)
+        )
+        seams, _runner, out, err = make_seams(
+            self.home, {}, claude=str(self.claude), agy=str(self.agy)
+        )
+        with tick_lock(self.state_dir) as free:
+            self.assertTrue(free)
+            code = main(
+                [
+                    "--mode",
+                    "set-target",
+                    "--state-dir",
+                    str(self.state_dir),
+                    "--target",
+                    "agy_gemini",
+                    "--state",
+                    "on",
+                ],
+                seams=seams,
+            )
+        self.assertEqual(code, EXIT_SKIPPED, err.getvalue())
+        self.assertIn("Another tick is still running", out.getvalue())
+        cfg = load_config(self.state_dir)
+        assert cfg is not None
+        self.assertFalse(cfg.targets["agy_gemini"].enabled)
+
+    def test_set_target_fails_when_tick_lock_cannot_be_opened(self) -> None:
+        install_config(
+            self.state_dir, enabled=("claude",), claude_path=str(self.claude)
+        )
+        (self.state_dir / LOCK_FILENAME).mkdir()
+        seams, _runner, _out, err = make_seams(
+            self.home, {}, claude=str(self.claude), agy=str(self.agy)
+        )
+        code = main(
+            [
+                "--mode",
+                "set-target",
+                "--state-dir",
+                str(self.state_dir),
+                "--target",
+                "agy_gemini",
+                "--state",
+                "on",
+            ],
+            seams=seams,
+        )
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertIn(f"ERROR: cannot lock {LOCK_FILENAME}", err.getvalue())
 
 
 if __name__ == "__main__":

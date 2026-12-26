@@ -1,7 +1,8 @@
-// The 420 px menu window: TitleRow, conditional HealthRow, STATUS section (per-target rows and
-// Schedule), actions (Open Status Window, Open Log, Ping Now), Settings disclosure, and Quit.
+// The 420 px menu window: TitleRow, the problem rows, STATUS section (Checks, then a
+// group per target), actions (Open Status Window, Open Log, Ping Now), Settings disclosure, and Quit.
 //
 // Excluded from coverage as a real-host seam: SwiftUI layout wiring only.
+import AppKit
 import MenubarKitCore
 import MenubarKitViews
 import PrimerCore
@@ -10,6 +11,7 @@ import SwiftUI
 /// The menu-bar window content driven by `AppState`.
 public struct MenuView: View {
   @ObservedObject var state: AppState
+  @Environment(\.openWindow) private var openWindow
 
   /// Build the menu view bound to `state`.
   public init(state: AppState) {
@@ -19,22 +21,21 @@ public struct MenuView: View {
   public var body: some View {
     MenuStack {
       TitleRow(title: state.menu.title, version: state.menu.version)
-      if let health = state.menu.healthRow {
-        MenuGroup {
-          HealthRow(light: health.light, name: health.name, detail: health.detail, help: nil)
+      if case .failure(let problem) = state.settings, !state.settingsBannerDismissed {
+        MenuGroup { settingsFailureBanner(problem.text) }
+      }
+      if !state.menu.healthRows.isEmpty { MenuGroup { health } }
+      AcknowledgedGroup(count: state.menu.acknowledgedRows.count) {
+        ForEach(state.menu.acknowledgedRows, id: \.problem.id) { row in
+          healthRow(row, control: .undo { state.undoAcknowledge(row) })
         }
       }
       MenuSection(
         header: "STATUS",
-        isEmpty: state.menu.targetRows.isEmpty && state.menu.statusRows.isEmpty,
+        isEmpty: state.menu.usageGroups.isEmpty && state.menu.statusRows.isEmpty,
         whenEmpty: .hide
       ) {
-        ForEach(state.menu.targetRows, id: \.id) { row in
-          StatusRow(label: row.label, value: row.value, warn: row.warn)
-        }
-        ForEach(state.menu.statusRows, id: \.label) { line in
-          StatusRow(label: line.label, value: line.value, warn: line.warn)
-        }
+        StatusTable(lines: state.menu.statusRows, groups: state.menu.usageGroups)
       }
       actions
       MenuGroup { settings }
@@ -44,6 +45,56 @@ public struct MenuView: View {
     .onAppear { state.menuOpened() }
   }
 
+  /// The rows that need a look, or the row of a primer that is off.
+  @ViewBuilder private var health: some View {
+    CappedRows(state.menu.healthRows, id: \.problem.id, light: \.light) { row in
+      healthRow(
+        row, control: row.offersAcknowledge ? .acknowledge { state.acknowledge(row) } : .none)
+    }
+    AcknowledgeAllItem(
+      offered: state.menu.offersAcknowledgeAll, count: state.menu.acknowledgeable.count
+    ) { state.acknowledgeAll() }
+  }
+
+  /// One row. The tooltip names it in full, since the name column can cut a long one off.
+  /// Under a file's row is why its button could not clear it.
+  @ViewBuilder private func healthRow(
+    _ row: HealthSummary, control: AcknowledgeControl
+  ) -> some View {
+    ProblemRow(
+      light: row.light, name: row.name, detail: row.detail, help: row.name, control: control,
+      actions: actions(for: row))
+    if row.offersSetAside, let note = state.setAsideNote {
+      DismissibleNoteLine(text: note.text) { state.dismissSetAsideNote() }
+    }
+    if row.offersReset, let note = state.resetNote {
+      DismissibleNoteLine(text: note.text) { state.dismissResetNote() }
+    }
+  }
+
+  private func actions(for row: HealthSummary) -> [RowAction] {
+    if row.offersSetAside { return [setAside] }
+    return row.offersReset ? [reset] : []
+  }
+
+  /// Puts defaults that ping nothing in place of a bad or missing `config.json`, once confirmed.
+  private var reset: RowAction {
+    RowAction(
+      title: Commands.resetTitle,
+      help: "Start from settings that ping nothing; a file that is there is kept, renamed",
+      pending: state.resetInFlight
+    ) { state.resetConfig { MenuActions.confirm($0) } }
+  }
+
+  /// Moves an unreadable `state.json` out of the way.
+  private var setAside: RowAction {
+    RowAction(
+      title: "Move Aside",
+      help: "Keep this file under another name, so the next check starts clean",
+      pending: state.setAsideInFlight
+    ) { state.setStateAside() }
+  }
+
   private var actions: some View {
     MenuGroup {
       MenuItem(
@@ -51,7 +102,9 @@ public struct MenuView: View {
         symbol: "doc.text.magnifyingglass",
         shortcut: "o"
       ) { state.openStatusWindow() }
-      if let failure = state.openStatusFailure { NoteLine(text: failure) }
+      if let failure = state.openStatusFailure {
+        DismissibleNoteLine(text: failure) { state.dismissOpenStatusFailure() }
+      }
       MenuItem(
         title: "Open Log",
         symbol: "doc.plaintext",
@@ -65,9 +118,45 @@ public struct MenuView: View {
         enabled: state.menu.pingNowEnabled,
         shortcut: "p"
       ) { state.pingNow() }
-      if let failure = state.pingFailure { NoteLine(text: failure) }
-      if case .failure(let problem) = state.settings { NoteLine(text: problem.text) }
+      if let failure = state.pingFailure {
+        DismissibleNoteLine(text: failure) { state.dismissPingFailure() }
+      }
+      MenuItem(
+        title: "Doctor / Preflight…",
+        symbol: "stethoscope",
+        shortcut: "d"
+      ) {
+        state.runDoctor()
+        openWindow(id: PrimerWindowID.doctor)
+        NSApp.activate(ignoringOtherApps: true)
+      }
+      MenuItem(
+        title: "Edit Settings…",
+        symbol: "slider.horizontal.3",
+        shortcut: "e"
+      ) {
+        state.prepareSettingsEditor()
+        openWindow(id: PrimerWindowID.settingsEditor)
+        NSApp.activate(ignoringOtherApps: true)
+      }
     }
+  }
+
+  private func settingsFailureBanner(_ message: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      DismissibleNoteLine(text: "Tray settings unavailable: \(message)") {
+        state.dismissSettingsBanner()
+      }
+      HStack {
+        Spacer()
+        Button("Repair Settings") {
+          state.repairTraySettings()
+        }
+        .controlSize(.small)
+      }
+      .padding(.horizontal, 10)
+    }
+    .padding(.vertical, 4)
   }
 
   @ViewBuilder private var settings: some View {

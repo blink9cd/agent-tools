@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import reprlib
+import sys
 import unicodedata
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -20,8 +20,8 @@ _UNSAFE_CATEGORIES = frozenset({"Cc", "Cs"})
 # Keep stored UTC timestamps at least 2 days from datetime limits so local astimezone()
 # can never raise OverflowError in any timezone offset.
 _TIMESTAMP_MARGIN = timedelta(days=2)
-_MIN_UTC_TIMESTAMP = datetime.min.replace(tzinfo=UTC) + _TIMESTAMP_MARGIN
-_MAX_UTC_TIMESTAMP = datetime.max.replace(tzinfo=UTC) - _TIMESTAMP_MARGIN
+MIN_UTC_TIMESTAMP = datetime.min.replace(tzinfo=UTC) + _TIMESTAMP_MARGIN
+MAX_UTC_TIMESTAMP = datetime.max.replace(tzinfo=UTC) - _TIMESTAMP_MARGIN
 _MINUTES_PER_HOUR = 60
 
 
@@ -61,11 +61,16 @@ def from_utc_iso(value: object, source: Path | str) -> datetime | None:
         raise StoreError(
             f"{source}: not an ISO 8601 timestamp: {quote_bounded(value)}"
         ) from exc
-    if not (_MIN_UTC_TIMESTAMP <= utc <= _MAX_UTC_TIMESTAMP):
+    if not (MIN_UTC_TIMESTAMP <= utc <= MAX_UTC_TIMESTAMP):
         raise StoreError(
             f"{source}: timestamp out of supported range: {quote_bounded(value)}"
         )
     return utc
+
+
+def to_utc_iso(moment: datetime | None) -> str | None:
+    """*moment* as a UTC ISO 8601 string, or None."""
+    return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
 def require_str(payload: Mapping[str, object], key: str, source: Path | str) -> str:
@@ -160,7 +165,9 @@ def optional_float(
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or not math.isfinite(value)
+        # Not isfinite(), which raises on an integer too large for a float; NaN and the
+        # infinities fail this comparison too.
+        or not abs(value) <= sys.float_info.max
     ):
         raise StoreError(
             f"{source}: {key!r} must be a finite number, found {quote_bounded(value)}"

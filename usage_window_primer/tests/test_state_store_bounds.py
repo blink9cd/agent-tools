@@ -80,7 +80,8 @@ class StateStoreBoundsTest(unittest.TestCase):
 
     def test_quota_fractions_outside_unit_interval_are_refused(self) -> None:
         for field_name in ("five_hour_remaining", "weekly_remaining"):
-            for bad in (-0.01, 1.01, -100.0, 2.0):
+            # The last is a valid JSON integer too large for a float to hold.
+            for bad in (-0.01, 1.01, -100.0, 2.0, 10**400):
                 with (
                     self.subTest(field=field_name, value=bad),
                     self.assertRaises(StoreError),

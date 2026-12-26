@@ -7,7 +7,7 @@ styles and zero scripts.
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,16 +18,27 @@ from typing import Final
 sys.path.append(str(Path(__file__).resolve().parents[2] / "status_page_kit"))
 
 import status_page_kit as kit  # noqa: E402 - import follows the sys.path bootstrap above
-from failure_alert import is_failing  # noqa: E402 - same bootstrap
+from slow_rule import (  # noqa: E402 - same bootstrap
+    has_ping_trouble,
+    is_read_overdue,
+    is_slow_overdue,
+    is_streak,
+)
 from state_store import (  # noqa: E402 - same bootstrap
     EMPTY_TARGET_STATE,
-    TARGET_DISPLAY_NAMES,
     TARGET_IDS,
     PrimerConfig,
     PrimerState,
     TargetState,
 )
 from status_view import ParsedLogLine  # noqa: E402 - same bootstrap
+from target_names import display_name  # noqa: E402 - same bootstrap
+from usage_record import (  # noqa: E402 - same bootstrap
+    STATUS_OK,
+    STATUS_SIGNED_OUT,
+    STATUS_TIMED_OUT,
+)
+from usage_view import usage_rows  # noqa: E402 - same bootstrap
 from window_rules import (  # noqa: E402 - same bootstrap
     OUTCOME_WEEKLY_GUARDED,
     WINDOW_LENGTH,
@@ -49,10 +60,30 @@ class TargetSummary:
     severity: int
 
 
+def _classify_usage_only(state: TargetState, now: datetime) -> TargetSummary:
+    """Classify a target whose usage is shown but which is never pinged.
+
+    Severity stays 0 whatever the read said: only pings can turn the page's headline.
+    """
+    usage = state.usage
+    slow = usage is not None and usage.status == STATUS_TIMED_OUT
+    if (
+        usage is None
+        or usage.status == STATUS_OK
+        or (slow and not is_read_overdue(usage, now))
+    ):
+        return TargetSummary("Showing usage", "Usage only", "st", "h ok", "bar", 0)
+    chip = "Signed out" if usage.status == STATUS_SIGNED_OUT else "Read failed"
+    if slow:
+        chip = "Slow"
+    return TargetSummary(chip, chip, "st warn", "h warn", "bar", 0)
+
+
 def classify_target(
     state: TargetState,
     *,
     enabled: bool,
+    show_usage: bool,
     now: datetime,
     agent_enabled: bool | None,
 ) -> TargetSummary:
@@ -61,21 +92,29 @@ def classify_target(
         return TargetSummary(
             "Primer agent is switched off", "Off", "st off", "h", "bar", 0
         )
+    if not enabled and show_usage:
+        return _classify_usage_only(state, now)
     if not enabled:
         return TargetSummary("Target disabled", "Off", "st off", "h", "bar", 0)
     if state.last_outcome == "signed_out":
         return TargetSummary(
             "Paused (signed out)", "Paused", "st warn", "h warn", "bar warn", 4
         )
-    if state.last_outcome == OUTCOME_WEEKLY_GUARDED:
-        return TargetSummary(
-            "Weekly quota floor reached", "Guarded", "st warn", "h warn", "bar warn", 3
-        )
-    if is_failing(state.consecutive_failures):
+    if is_streak(state):
         return TargetSummary(
             "Primer is failing", "Failing", "st bad", "h bad", "bar warn", 5
         )
-    if state.consecutive_failures > 0:
+    slow = is_slow_overdue(state, now)
+    if state.last_outcome == OUTCOME_WEEKLY_GUARDED:
+        headline, chip = "Weekly quota floor reached", "Guarded"
+        if slow:
+            headline, chip = f"{headline}, slow to answer", f"{chip}, slow"
+        return TargetSummary(headline, chip, "st warn", "h warn", "bar warn", 3)
+    if slow:
+        return TargetSummary(
+            "Slow to answer", "Slow", "st warn", "h warn", "bar warn", 3
+        )
+    if has_ping_trouble(state, now):
         return TargetSummary(
             "Transient ping failures", "Degraded", "st warn", "h warn", "bar warn", 3
         )
@@ -89,6 +128,7 @@ def classify_target(
 def summarize_overall(
     per_target: Sequence[tuple[str, bool, TargetSummary]],
     *,
+    any_usage: bool,
     agent_enabled: bool | None,
 ) -> TargetSummary:
     """Roll per-target summaries up into the header headline and Overview tab badge."""
@@ -97,6 +137,10 @@ def summarize_overall(
             "Primer agent is switched off", "Off", "st off", "h", "bar", 0
         )
     enabled_summaries = [summary for _tid, enabled, summary in per_target if enabled]
+    if not enabled_summaries and any_usage:
+        return TargetSummary(
+            "Showing usage; pings are off", "Usage only", "st", "h ok", "bar", 0
+        )
     if not enabled_summaries:
         return TargetSummary("All targets disabled", "Off", "st off", "h", "bar", 0)
     return max(enabled_summaries, key=lambda item: item.severity)
@@ -113,12 +157,12 @@ def outcome_pill(raw_outcome: str) -> tuple[str, str]:
     return raw_outcome, "st off"
 
 
-def log_rows(entries: Sequence[ParsedLogLine]) -> list[str]:
-    """Render parsed log lines as HTML table rows with a `Target` column."""
+def log_rows(entries: Sequence[ParsedLogLine], names: Mapping[str, str]) -> list[str]:
+    """Render parsed log lines as HTML table rows, each target under its name in *names*."""
     rows: list[str] = []
     for entry in entries:
         label, cls = outcome_pill(entry.outcome)
-        target_label = TARGET_DISPLAY_NAMES.get(entry.target_id, entry.target_id)
+        target_label = names[entry.target_id]
         when_text = kit.or_dash(entry.when or None)
         rows.append(
             kit.el(
@@ -171,33 +215,26 @@ def _pct_or_dash(value: float | None) -> str:
     return f"{round(value * _PERCENT_SCALE)}%"
 
 
-def target_card(
-    target_id: str,
-    state: TargetState,
-    summary: TargetSummary,
-    *,
-    enabled: bool,
-    start: datetime | None,
-    now: datetime,
-    agent_enabled: bool | None,
-) -> str:
-    """Render one target card for the Overview target grid."""
-    name = TARGET_DISPLAY_NAMES[target_id]
-    head = kit.el(
-        "div",
-        kit.el("span", kit.esc(name), "target-name")
-        + kit.el("span", kit.esc(summary.chip_label), summary.chip_class),
-        "target-head",
+def _usage_card_rows(state: TargetState, now: datetime) -> list[tuple[str, str]]:
+    """The usage rows of one card, with moments in UTC as the rest of the page has them."""
+    return usage_rows(
+        state.usage, now=now, show_moment=lambda at: kit.or_dash(kit.utc_text(at))
     )
-    if agent_enabled is False or not enabled:
-        note = "Agent switched off" if agent_enabled is False else "Disabled"
-        return kit.el(
-            "div",
-            head + kit.el("p", kit.esc(note), "target-off-note"),
-            "card target-card off",
-        )
 
-    progress = _progress_block(state, now, summary.bar_class)
+
+def _kv_list(rows: Sequence[tuple[str, str]]) -> str:
+    """Render (label, value) rows as one card's definition list."""
+    items = "".join(
+        kit.el("dt", kit.esc(label)) + kit.el("dd", kit.esc(value), "mono")
+        for label, value in rows
+    )
+    return kit.el("dl", items, "kv")
+
+
+def _ping_rows(
+    state: TargetState, start: datetime | None, now: datetime
+) -> list[tuple[str, str]]:
+    """When the next ping is due and when the last one got through."""
     due = next_ping_due(start, state.window_ends_at)
     if due is None or due <= now:
         next_text = "at next tick"
@@ -210,11 +247,51 @@ def target_card(
         if state.last_ping_at is not None
         else "never"
     )
-    rows: list[tuple[str, str]] = [
-        ("Next ping", next_text),
-        ("Last ping", last_text),
-    ]
-    if target_id.startswith("agy_"):
+    return [("Next ping", next_text), ("Last ping", last_text)]
+
+
+def target_card(
+    target_id: str,
+    state: TargetState,
+    summary: TargetSummary,
+    *,
+    enabled: bool,
+    show_usage: bool,
+    start: datetime | None,
+    now: datetime,
+    agent_enabled: bool | None,
+) -> str:
+    """Render one target card for the Overview target grid."""
+    name = display_name(target_id, state)
+    head = kit.el(
+        "div",
+        kit.el("span", kit.esc(name), "target-name")
+        + kit.el("span", kit.esc(summary.chip_label), summary.chip_class),
+        "target-head",
+    )
+    if agent_enabled is False or not (enabled or show_usage):
+        note = "Agent switched off" if agent_enabled is False else "Disabled"
+        return kit.el(
+            "div",
+            head + kit.el("p", kit.esc(note), "target-off-note"),
+            "card target-card off",
+        )
+
+    if not enabled:
+        return kit.el(
+            "div", head + _kv_list(_usage_card_rows(state, now)), "card target-card"
+        )
+
+    progress = _progress_block(state, now, summary.bar_class)
+    rows = _ping_rows(state, start, now)
+    if show_usage:
+        rows.extend(_usage_card_rows(state, now))
+    elif (
+        target_id.startswith("agy_")
+        or state.five_hour_remaining is not None
+        or state.weekly_remaining is not None
+        or state.weekly_resets_at is not None
+    ):
         rows.extend(
             (
                 ("5h remaining", _pct_or_dash(state.five_hour_remaining)),
@@ -223,15 +300,7 @@ def target_card(
             )
         )
     rows.append(("Failures", str(state.consecutive_failures)))
-    items = "".join(
-        kit.el("dt", kit.esc(label)) + kit.el("dd", kit.esc(value), "mono")
-        for label, value in rows
-    )
-    return kit.el(
-        "div",
-        head + progress + kit.el("dl", items, "kv"),
-        "card target-card",
-    )
+    return kit.el("div", head + progress + _kv_list(rows), "card target-card")
 
 
 def target_grid(
@@ -250,6 +319,7 @@ def target_grid(
             state.targets.get(target_id, EMPTY_TARGET_STATE),
             summary,
             enabled=enabled,
+            show_usage=config is not None and config.targets[target_id].show_usage,
             start=start,
             now=now,
             agent_enabled=agent_enabled,
@@ -259,11 +329,22 @@ def target_grid(
     return kit.el("div", cards, "target-grid")
 
 
-def config_panel(config: PrimerConfig | None, state_dir_label: str) -> str:
+def _switch_cell(is_on: bool) -> str:
+    """One yes or no table cell for a per-target setting."""
+    pill = kit.el("span", "yes" if is_on else "no", "st" if is_on else "st off")
+    return kit.el("td", pill)
+
+
+def config_panel(
+    config: PrimerConfig | None, state_dir_label: str, names: Mapping[str, str]
+) -> str:
     """Render the Config tab panel with global settings and per-target table."""
     heading = kit.el("h2", "Config")
     if config is None:
-        body = kit.empty("No configuration recorded yet. Run --mode install first.")
+        body = kit.empty(
+            "No configuration recorded yet. Open Primer Settings in the menu-bar app "
+            "and choose Reset Settings or Install."
+        )
         return f'<section class="panel" id="p-config">{heading}{body}</section>'
 
     global_pairs = (
@@ -280,15 +361,13 @@ def config_panel(config: PrimerConfig | None, state_dir_label: str) -> str:
     target_rows: list[str] = []
     for target_id in TARGET_IDS:
         tcfg = config.targets[target_id]
-        enabled_pill = kit.el(
-            "span", "yes" if tcfg.enabled else "no", "st" if tcfg.enabled else "st off"
-        )
         floor_text = f"{round(tcfg.weekly_floor * _PERCENT_SCALE)}%"
         target_rows.append(
             kit.el(
                 "tr",
-                kit.cell(TARGET_DISPLAY_NAMES[target_id])
-                + kit.el("td", enabled_pill)
+                kit.cell(names[target_id])
+                + _switch_cell(tcfg.enabled)
+                + _switch_cell(tcfg.show_usage)
                 + kit.cell(tcfg.model, "mono")
                 + kit.cell(floor_text, "mono")
                 + kit.cell(kit.or_dash(tcfg.binary_path), "mono"),
@@ -296,7 +375,7 @@ def config_panel(config: PrimerConfig | None, state_dir_label: str) -> str:
         )
     targets_heading = kit.el("h3", "Targets")
     targets_table = kit.table(
-        ("Target", "Enabled", "Model", "Weekly floor", "Binary"),
+        ("Target", "Send pings", "Show usage", "Model", "Weekly floor", "Binary"),
         target_rows,
         frozenset(),
     )

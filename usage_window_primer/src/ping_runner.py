@@ -20,6 +20,7 @@ from ping_output import (
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_SIGNED_OUT,
+    OUTCOME_TIMED_OUT,
     PingOutcome,
     describe_last_event,
     is_auth_error,
@@ -29,8 +30,9 @@ from ping_output import (
 from process_run import TIMEOUT_EXIT_CODE, Runner, run_process
 
 PING_TIMEOUT_SECONDS = 120.0
-# Local auth-status probe: reads local CLI auth state and sends no message.
-AUTH_STATUS_TIMEOUT_SECONDS: Final = 30.0
+# Local auth-status probe: reads local CLI auth state and sends no message. It answers in
+# seconds; the limit is for a machine too busy to start a CLI promptly.
+AUTH_STATUS_TIMEOUT_SECONDS: Final = 120.0
 # Keeps every CLAUDE.md (user, project, and local) out of the ping's context.
 DISABLE_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
 # Removed from the inherited environment: each makes the CLI authenticate with an API key
@@ -52,10 +54,14 @@ _DETAIL_MAX_CHARS = 200
 
 @dataclass(frozen=True)
 class AuthProbeResult:
-    """What one local ``claude auth status`` probe established."""
+    """What one local ``claude auth status`` probe established.
+
+    ``timed_out`` marks a ``logged_in`` that is None only because the CLI was slow.
+    """
 
     logged_in: bool | None
     detail: str
+    timed_out: bool = False
 
 
 def build_auth_status_command(claude_path: str) -> list[str]:
@@ -132,7 +138,8 @@ def run_ping(
     """Send one ping from *state_dir* and classify it.
 
     A `limited` stream is trusted even from a failing exit: an account at its limit is
-    exactly when the CLI exits with an error yet still reports the reset time.
+    exactly when the CLI exits with an error yet still reports the reset time. A sign-out
+    the CLI reported before it was killed counts too; any other kill is `timed_out`.
     """
     argv = build_ping_command(claude_path, model, prompt)
     env = build_ping_env(base_env)
@@ -146,7 +153,8 @@ def run_ping(
             outcome.detail == NO_RESULT_DETAIL and is_auth_error(stderr)
         ):
             return PingOutcome(OUTCOME_SIGNED_OUT, None, detail)
-        return PingOutcome(OUTCOME_FAILED, None, detail)
+        kind = OUTCOME_TIMED_OUT if code == TIMEOUT_EXIT_CODE else OUTCOME_FAILED
+        return PingOutcome(kind, None, detail)
     return outcome
 
 
@@ -174,4 +182,8 @@ def probe_auth_status(
     stderr_detail = stderr.strip()[:_DETAIL_MAX_CHARS]
     stdout_detail = stdout.strip()[:_DETAIL_MAX_CHARS]
     extra = stderr_detail or stdout_detail or "unparseable output"
-    return AuthProbeResult(None, f"auth status probe failed (exit {code}): {extra}")
+    return AuthProbeResult(
+        None,
+        f"auth status probe failed (exit {code}): {extra}",
+        timed_out=code == TIMEOUT_EXIT_CODE,
+    )

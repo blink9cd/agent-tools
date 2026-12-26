@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Final
 
 import app_location
+import atomic_write
 import mk_layout
 import mk_status
 import uwp_install
@@ -26,6 +27,8 @@ from app_host import Host
 TOOL: Final = "usage window primer tray"
 #: The single row an off report carries.
 OFF_ROW: Final = ("agent", "switched off")
+#: Upper bound on settings.json read size (64 KiB).
+_SETTINGS_MAX_BYTES: Final = 64 * 1024
 
 Checked = tuple[list[mk_status.Row], list[mk_status.Reason]]
 
@@ -36,10 +39,13 @@ def _attention(text: str) -> mk_status.Reason:
 
 
 def _read_settings(settings_file: Path) -> dict[str, object] | None:
-    """Read the settings document, or None when absent, unreadable, or not an object."""
+    """Read the settings document safely via nofollow, or None if invalid/refused."""
     try:
-        document = json.loads(settings_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = atomic_write.read_bytes_nofollow(
+            settings_file, max_bytes=_SETTINGS_MAX_BYTES
+        ).data.decode("utf-8")
+        document = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
         return None
     return document if isinstance(document, dict) else None
 
@@ -86,7 +92,7 @@ def gather_status(host: Host, layout: mk_layout.Layout) -> mk_status.StatusRepor
         else None
     )
     for found_rows, found_reasons in (
-        mk_status.check_agent(host, label),
+        mk_status.check_agent(host, label, switch=reasons),
         mk_status.check_app(host, paths.app_bundle, legacy=legacy),
         check_settings(paths.settings_file),
     ):

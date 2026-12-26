@@ -49,6 +49,7 @@ def _answers(**overrides: list[RunResult]) -> dict[tuple[str, str], list[RunResu
     answers: dict[tuple[str, str], list[RunResult]] = {
         (ID_COMMAND, "-u"): [(0, "501\n", "")],
         (LAUNCHCTL, "bootout"): [_OK],
+        (LAUNCHCTL, "enable"): [_OK],
         (LAUNCHCTL, "bootstrap"): [_OK],
         (LAUNCHCTL, "print"): [_OK],
     }
@@ -59,6 +60,30 @@ def _answers(**overrides: list[RunResult]) -> dict[tuple[str, str], list[RunResu
 
 class PlistTest(unittest.TestCase):
     """The plist, built for several poll intervals."""
+
+    def test_a_homebrew_install_stores_the_paths_an_upgrade_keeps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp).resolve()
+            keg = prefix / "Cellar" / "agent-tools" / "1.0.0"
+            keg.mkdir(parents=True)
+            opt = prefix / "opt" / "agent-tools"
+            opt.parent.mkdir()
+            opt.symlink_to(keg, target_is_directory=True)
+            plist = plistlib.loads(
+                build_plist(
+                    str(keg / "libexec" / "venv" / "bin" / "python"),
+                    str(keg / "libexec" / "tool.py"),
+                    prefix / "state",
+                    15,
+                )
+            )
+        self.assertEqual(
+            plist["ProgramArguments"][:2],
+            [
+                str(opt / "libexec" / "venv" / "bin" / "python"),
+                str(opt / "libexec" / "tool.py"),
+            ],
+        )
 
     def test_plist_path_is_the_user_launch_agents_dir(self) -> None:
         home = Path("/opt/fake/home")
@@ -305,6 +330,7 @@ class InstallUninstallTest(unittest.TestCase):
                 [ID_COMMAND, "-u"],
                 [LAUNCHCTL, "bootout", _TARGET],
                 [LAUNCHCTL, "print", _TARGET],
+                [LAUNCHCTL, "enable", _TARGET],
                 [LAUNCHCTL, "bootstrap", "gui/501", str(self.plist_file)],
                 [LAUNCHCTL, "print", _TARGET],
             ],
@@ -324,6 +350,7 @@ class InstallUninstallTest(unittest.TestCase):
                 [LAUNCHCTL, "bootout", _TARGET],
                 [LAUNCHCTL, "print", _TARGET],
                 [LAUNCHCTL, "print", _TARGET],
+                [LAUNCHCTL, "enable", _TARGET],
                 [LAUNCHCTL, "bootstrap", "gui/501", str(self.plist_file)],
                 [LAUNCHCTL, "print", _TARGET],
             ],
@@ -350,11 +377,11 @@ class InstallUninstallTest(unittest.TestCase):
                 self.plist_file, b"<plist/>", runner, sleep=self.sleeps.append
             )
         self.assertIn("Bootstrap failed", str(caught.exception))
-        # No read-back after a failed bootstrap: the pre-bootstrap read is the last one.
+        # No read-back after a failed bootstrap: enable + bootstrap are the last two.
         self.assertEqual(
             runner.commands()[-2:],
             [
-                [LAUNCHCTL, "print", _TARGET],
+                [LAUNCHCTL, "enable", _TARGET],
                 [LAUNCHCTL, "bootstrap", "gui/501", str(self.plist_file)],
             ],
         )

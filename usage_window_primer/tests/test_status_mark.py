@@ -21,7 +21,7 @@ from status_html import render_status_html  # noqa: E402 - same bootstrap
 #: the 24-unit y-down grid. The page's inline mark must match it point for point.
 _MARK_CENTER = 12.0
 _MARK_RADIUS = 9.0
-_MARK_START_DEGREES = -30.0
+_MARK_START_DEGREES = -90.0
 _MARK_SWEEP_DEGREES = 300.0
 _MARK_TOLERANCE = 0.01
 _ARC_PATTERN = re.compile(r'<path d="M([\d.]+) ([\d.]+) A9 9 0 1 1 ([\d.]+) ([\d.]+)"')
@@ -45,7 +45,7 @@ def _page() -> str:
 
 
 class MarkGeometryTest(unittest.TestCase):
-    """The inline primer mark matches the tray's PrimerMark: opening in the upper right."""
+    """The inline primer mark matches the tray's PrimerMark: opening in the upper left."""
 
     def test_arc_endpoints_match_tray_geometry(self) -> None:
         match = _ARC_PATTERN.search(_page())
@@ -57,10 +57,12 @@ class MarkGeometryTest(unittest.TestCase):
         self.assertAlmostEqual(start_y, want_start[1], delta=_MARK_TOLERANCE)
         self.assertAlmostEqual(end_x, want_end[0], delta=_MARK_TOLERANCE)
         self.assertAlmostEqual(end_y, want_end[1], delta=_MARK_TOLERANCE)
-        # The gap runs from 12 o'clock to 2 o'clock: both ends sit above center, and the
-        # start is right of it, so the opening is in the upper right, never at the top.
-        self.assertGreater(start_x, _MARK_CENTER)
+        # The gap runs from 10 o'clock to 12 o'clock: both ends sit above center, the
+        # start is at 12 o'clock, and the end is left of center, so the opening is upper left.
+        self.assertAlmostEqual(start_x, _MARK_CENTER, delta=_MARK_TOLERANCE)
         self.assertLess(start_y, _MARK_CENTER)
+        self.assertLess(end_x, _MARK_CENTER)
+        self.assertLess(end_y, _MARK_CENTER)
 
     def test_spark_uses_curved_points_like_tray(self) -> None:
         self.assertIn(_SPARK_PATH, _page())

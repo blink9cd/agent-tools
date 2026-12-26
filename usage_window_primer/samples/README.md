@@ -1,8 +1,9 @@
 # usage_window_primer samples
 
-Two hand-verification pairs for `usage_window_primer --mode tick`, each a recorded ping output and
-what a tick writes from it: a successful ping and its `state.json`, and a failed ping and
-its `usage_window_primer.log` line. `--ping-output-file` stands in for the real ping, so neither
+Two hand-verification pairs for `usage_window_primer --mode tick`, each a recorded ping output
+and what a tick writes from it: a successful ping and its `state.json`, and a failed ping and
+its `usage_window_primer.log` line. Two recorded usage reads are beside them (see
+[The usage reads](#the-usage-reads)). `--ping-output-file` stands in for the real ping, so neither
 check needs the network or the `claude` CLI, and neither spends usage.
 
 ## Regenerate and compare
@@ -47,8 +48,26 @@ cat "$dir/usage_window_primer.log"
 ```
 
 Everything after the line's leading timestamp, which is the moment the tick ran, must
-equal `expected_log_error.txt`. The error sample also attempts to post a macOS pause
-notification via `/usr/bin/osascript` and may print a harmless `WARNING:` line to stderr
+equal `expected_log_error.txt`. The error sample also attempts to post a pause
+notification through `desktop_notify` (`osascript` on macOS, PowerShell on Windows) and
+may print a harmless `WARNING:` line to stderr
 when notifications are unavailable (such as in a headless or sandboxed session), while
 still exiting 0 and writing the expected log line. `usage_window_primer/tests/test_samples.py` checks this pair on every
 test run too.
+
+## The usage reads
+
+`usage_output_ok.jsonl` and `usage_output_signed_out.jsonl` are what `claude -p /usage`
+prints when signed in and when signed out, with invented numbers and no session identifiers
+or paths. Both exit 0 with a success result; only the first carries `usage_report`, on its
+`assistant` line. The shape was observed on one CLI version and is not documented by its
+vendor.
+
+No option feeds them to a tick: `--ping-output-file` stands in for the ping alone, and a
+tick given it reads no Claude usage. The parser's tests compare each recording with the limits
+it must give (the first weekly and weekly Fable, the second none). Run them from the
+project's root directory:
+
+```bash
+python usage_window_primer/tests/test_claude_usage.py -v
+```

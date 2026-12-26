@@ -1,4 +1,4 @@
-"""The failure-streak alert: when it fires, what it says, and how it reaches osascript.
+"""The failure-streak alert: when it fires, what it says, and how it reaches `desktop_notify`.
 
 Everything here but three tests is pure or runs against a `ScriptedRunner`. The argv
 route tests run the real `osascript`, with a script that only returns its arguments, so
@@ -30,10 +30,9 @@ sys.path.insert(0, str(_TOOL_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _fakes import Call, ScriptedRunner  # noqa: E402 - import follows the sys.path bootstrap above
+import failure_alert  # noqa: E402 - same bootstrap
 from failure_alert import (  # noqa: E402 - same bootstrap
     NOTIFY_TIMEOUT_SECONDS,
-    OSASCRIPT,
-    UNSUPPORTED_ON_WIN32,
     Alert,
     alert_for,
     alert_for_transition,
@@ -43,12 +42,15 @@ from failure_alert import (  # noqa: E402 - same bootstrap
     notify_transition,
     send_alert,
 )
+import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from process_run import run_process  # noqa: E402 - same bootstrap
 from state_store import EMPTY_TARGET_STATE, TargetState  # noqa: E402 - same bootstrap
 from window_rules import OUTCOME_WEEKLY_GUARDED  # noqa: E402 - same bootstrap
 
-_CLAUDE_FAILING_TITLE = "Claude CLI usage window primer is failing"
-_CLAUDE_RECOVERED_TITLE = "Claude CLI usage window primer recovered"
+_OSASCRIPT = desktop_notify.OSASCRIPT
+
+_CLAUDE_FAILING_TITLE = "Claude usage window primer is failing"
+_CLAUDE_RECOVERED_TITLE = "Claude usage window primer recovered"
 _MESSAGE_MAX_CHARS = 200
 _LONG_DETAIL_CHARS = 1000
 _NOW = datetime(2026, 1, 1, 14, 0, tzinfo=UTC)
@@ -60,7 +62,7 @@ _HOSTILE_TEXT = '-starts "quoted" \\ back\\slash'
 # into the raw character, and a raw lone surrogate cannot even be saved as UTF-8.
 _NUL = chr(0)
 _LONE_SURROGATE = chr(0xD800)
-_OSASCRIPT_PATH = shutil.which(OSASCRIPT)
+_OSASCRIPT_PATH = shutil.which(_OSASCRIPT)
 #: Set to 1 to skip the live argv tests on a run that must not reach the real osascript:
 #: an export's proof sets it, because the absolute path the tests call escapes the
 #: stand-in it puts first on PATH. Read here rather than inferred, so the skip is the
@@ -102,15 +104,15 @@ class AlertForTest(unittest.TestCase):
             alert_for(11, 12, "d"),
             Alert(
                 _CLAUDE_FAILING_TITLE,
-                "Claude CLI: 12 pings in a row have failed. Latest: d",
+                "Claude: no ping has got through in 12 tries. Latest: d",
             ),
         )
 
     def test_target_display_names_appear_in_failing_and_recovery_alerts(self) -> None:
         cases = (
-            ("claude", "Claude CLI"),
-            ("agy_gemini", "Gemini 5h"),
-            ("agy_3p", "3P 5h"),
+            ("claude", "Claude"),
+            ("agy_gemini", "Gemini"),
+            ("agy_3p", "Antigravity other models"),
             ("custom_target", "custom_target"),
         )
         for target_id, display in cases:
@@ -132,7 +134,7 @@ class AlertForTest(unittest.TestCase):
             alert_for(12, 0, ""),
             Alert(
                 _CLAUDE_RECOVERED_TITLE,
-                "Claude CLI: a ping got through after 12 failures in a row.",
+                "Claude: a ping got through after 12 tries that did not.",
             ),
         )
 
@@ -179,9 +181,9 @@ class AlertTransitionAndMaybeAlertTest(unittest.TestCase):
         signed_out = _state(last_outcome="signed_out", signed_out_since=_NOW)
         ok_state = _state(last_outcome="ok")
         for target_id, display in (
-            ("claude", "Claude CLI"),
-            ("agy_gemini", "Gemini 5h"),
-            ("agy_3p", "3P 5h"),
+            ("claude", "Claude"),
+            ("agy_gemini", "Gemini"),
+            ("agy_3p", "Antigravity other models"),
         ):
             with self.subTest(target_id=target_id):
                 paused = alert_for_transition(
@@ -223,8 +225,8 @@ class AlertTransitionAndMaybeAlertTest(unittest.TestCase):
         )
         assert alert is not None
         self.assertEqual(sent, [alert])
-        self.assertIn("Gemini 5h", alert.title)
-        self.assertIn("Gemini 5h", alert.message)
+        self.assertIn("Gemini", alert.title)
+        self.assertIn("Gemini", alert.message)
 
         sent.clear()
         silent = maybe_alert(
@@ -240,7 +242,7 @@ class AlertTransitionAndMaybeAlertTest(unittest.TestCase):
         before = _state(last_outcome="failed", consecutive_failures=11)
         after = _state(last_outcome="failed", consecutive_failures=12)
         err = io.StringIO()
-        runner = ScriptedRunner({(OSASCRIPT, "-e"): [(1, "", "denied")]})
+        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(1, "", "denied")]})
         notify_transition(
             before,
             after,
@@ -251,10 +253,10 @@ class AlertTransitionAndMaybeAlertTest(unittest.TestCase):
             target_id="agy_3p",
         )
         self.assertIn("WARNING: could not show the alert notification", err.getvalue())
-        self.assertIn("3P 5h", runner.calls[0].argv[-2])
+        self.assertIn("Antigravity other models", runner.calls[0].argv[-2])
 
         err_ok = io.StringIO()
-        ok_runner = ScriptedRunner({(OSASCRIPT, "-e"): [(0, "", "")]})
+        ok_runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(0, "", "")]})
         notify_transition(
             before,
             after,
@@ -288,13 +290,16 @@ class IsFailingTest(unittest.TestCase):
 
 
 class NotifyCommandTest(unittest.TestCase):
-    """The text travels as argv, never inside the AppleScript source."""
+    """Command construction delegates to `desktop_notify` for each platform."""
 
     def test_the_command_passes_title_then_message_as_arguments(self) -> None:
+        built = build_notify_command(Alert("T", "M"), platform="darwin", environ={})
+        assert built is not None
+        argv, env = built
         self.assertEqual(
-            build_notify_command(Alert("T", "M")),
+            argv,
             [
-                "/usr/bin/osascript",
+                _OSASCRIPT,
                 "-e",
                 "on run argv",
                 "-e",
@@ -306,13 +311,41 @@ class NotifyCommandTest(unittest.TestCase):
                 "M",
             ],
         )
+        self.assertEqual(env, {})
 
     def test_a_separator_ends_option_parsing_just_before_the_title(self) -> None:
         # Regression: without `--`, a title starting with `-` is read as an osascript
         # option: a usage error, exit 2, and no notification.
-        command = build_notify_command(Alert("-T", "-M"))
+        built = build_notify_command(Alert("-T", "-M"), platform="darwin", environ={})
+        assert built is not None
+        command, _env = built
         self.assertEqual(command[-3:], ["--", "-T", "-M"])
         self.assertEqual(command.count("--"), 1)
+
+    def test_win32_builds_powershell_argv_and_toast_env(self) -> None:
+        built = build_notify_command(
+            Alert("T", "M"), platform="win32", environ={"SYSTEMROOT": r"D:\Win"}
+        )
+        assert built is not None
+        argv, env = built
+        self.assertEqual(
+            argv[:4],
+            [
+                r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+            ],
+        )
+        self.assertEqual(env["DESKTOP_NOTIFY_TITLE"], "T")
+        self.assertEqual(env["DESKTOP_NOTIFY_BODY"], "M")
+        self.assertEqual(env["DESKTOP_NOTIFY_APP_ID"], desktop_notify.DEFAULT_APP_ID)
+        self.assertEqual(env["SYSTEMROOT"], r"D:\Win")
+
+    def test_unsupported_platform_returns_none(self) -> None:
+        self.assertIsNone(
+            build_notify_command(Alert("T", "M"), platform="linux", environ={})
+        )
 
 
 class SendAlertTest(unittest.TestCase):
@@ -320,28 +353,49 @@ class SendAlertTest(unittest.TestCase):
 
     def test_a_shown_notification_reports_nothing(self) -> None:
         alert = Alert("T", "M")
-        runner = ScriptedRunner({(OSASCRIPT, "-e"): [(0, "", "")]})
-        self.assertIsNone(send_alert(runner, alert, platform="darwin"))
+        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(0, "", "")]})
+        self.assertIsNone(send_alert(runner, alert, platform="darwin", environ={}))
+        built = build_notify_command(alert, platform="darwin", environ={})
+        assert built is not None
+        argv, env = built
         self.assertEqual(
             runner.calls,
-            [Call(build_notify_command(alert), NOTIFY_TIMEOUT_SECONDS, None, None)],
+            [Call(argv, NOTIFY_TIMEOUT_SECONDS, env, None)],
         )
 
     def test_a_refused_notification_reports_the_exit_and_error(self) -> None:
-        runner = ScriptedRunner({(OSASCRIPT, "-e"): [(1, "", "execution error\n")]})
+        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(1, "", "execution error\n")]})
         self.assertEqual(
-            send_alert(runner, Alert("T", "M"), platform="darwin"),
+            send_alert(runner, Alert("T", "M"), platform="darwin", environ={}),
             "exit 1: execution error",
         )
 
-    def test_win32_reports_unsupported_and_runs_nothing(self) -> None:
-        # No notification route on Windows yet, so nothing is spawned and the
-        # caller's usual WARNING line carries the reason.
+    def test_unsupported_platform_reports_reason_and_runs_nothing(self) -> None:
         runner = ScriptedRunner({})
         self.assertEqual(
-            send_alert(runner, Alert("T", "M"), platform="win32"), UNSUPPORTED_ON_WIN32
+            send_alert(runner, Alert("T", "M"), platform="linux", environ={}),
+            "alert notifications are not supported on linux",
         )
         self.assertEqual(runner.calls, [])
+
+    def test_module_does_not_name_osascript(self) -> None:
+        source = (_TOOL_ROOT / "src" / "failure_alert.py").read_text(encoding="utf-8")
+        self.assertNotIn("/usr/bin/osascript", source)
+        self.assertFalse(hasattr(failure_alert, "OSASCRIPT"))
+
+    def test_win32_reaches_powershell_argv_through_runner(self) -> None:
+        ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        runner = ScriptedRunner({(ps_exe, "-NoProfile"): [(0, "", "")]})
+        res = send_alert(runner, Alert("T", "M"), platform="win32", environ={})
+        self.assertIsNone(res)
+        self.assertEqual(len(runner.calls), 1)
+        call = runner.calls[0]
+        expected = [ps_exe, "-NoProfile", "-NonInteractive", "-EncodedCommand"]
+        self.assertEqual(call.argv[:4], expected)
+        assert call.env is not None
+        self.assertEqual(call.env["DESKTOP_NOTIFY_TITLE"], "T")
+        self.assertEqual(call.env["DESKTOP_NOTIFY_BODY"], "M")
+        self.assertIn("DESKTOP_NOTIFY_APP_ID", call.env)
 
 
 def _argv_route_skip_reason(
@@ -391,7 +445,7 @@ class ArgvRouteTest(unittest.TestCase):
         # The same route the notification takes, with RETURN in place of display
         # notification: the argument comes back on stdout instead of on screen.
         argv = [
-            OSASCRIPT,
+            _OSASCRIPT,
             "-e",
             "on run argv",
             "-e",
@@ -409,7 +463,11 @@ class ArgvRouteTest(unittest.TestCase):
         # The shipped command itself, with its display line swapped for one that returns
         # both arguments. Everything osascript parses (the options, any separator, the
         # argv) is the real command's, and nothing is shown on screen.
-        command = build_notify_command(Alert(_HOSTILE_TEXT, _HOSTILE_TEXT))
+        built = build_notify_command(
+            Alert(_HOSTILE_TEXT, _HOSTILE_TEXT), platform="darwin", environ={}
+        )
+        assert built is not None
+        command, _env = built
         display_line = command.index(_DISPLAY_LINE)
         command[display_line] = 'return (item 1 of argv) & "|" & (item 2 of argv)'
         code, out, err = run_process(command, NOTIFY_TIMEOUT_SECONDS, None, None)
@@ -425,7 +483,9 @@ class NotifyScriptCompilesTest(unittest.TestCase):
         # Otherwise only the opt-in live test would meet a typo in the script, and the
         # one push channel would stay broken in silence. The script lines are sliced out
         # of the real command, between `osascript` and the `--` before the arguments.
-        command = build_notify_command(Alert("T", "M"))
+        built = build_notify_command(Alert("T", "M"), platform="darwin", environ={})
+        assert built is not None
+        command, _env = built
         script_options = command[1 : command.index("--")]
         self.assertTrue(all(option == "-e" for option in script_options[::2]))
         with tempfile.TemporaryDirectory() as scratch:

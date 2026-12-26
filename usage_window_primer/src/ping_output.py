@@ -20,13 +20,16 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 OUTCOME_OK = "ok"
 OUTCOME_LIMITED = "limited"
 OUTCOME_FAILED = "failed"
 OUTCOME_SIGNED_OUT: Final = "signed_out"
+# The runner killed the command at its limit (`TIMEOUT_EXIT_CODE`), so nothing is known to be
+# wrong: the CLI was slow to answer.
+OUTCOME_TIMED_OUT: Final = "timed_out"
 # The detail of a stream that held no result event. Public so a caller can tell a
 # result's own reason, which is worth logging beside stderr, from this absence.
 NO_RESULT_DETAIL = "no result event in the ping output"
@@ -46,6 +49,7 @@ _FIVE_HOUR = "five_hour"
 # The longest event label `describe_last_event` returns: room for any measured
 # ``type/subtype`` pair, while a junk type cannot crowd the rest of a log line out.
 _EVENT_LABEL_MAX_CHARS = 60
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -57,7 +61,7 @@ class PingOutcome:
     detail: str
 
 
-def _json_objects(text: str) -> list[dict[str, object]]:
+def json_objects(text: str) -> list[dict[str, object]]:
     """Every line of *text* that parses as a JSON object; anything else is skipped."""
     objects: list[dict[str, object]] = []
     for line in text.splitlines():
@@ -70,7 +74,7 @@ def _json_objects(text: str) -> list[dict[str, object]]:
     return objects
 
 
-def _dict_at(container: dict[str, object], key: str) -> dict[str, object]:
+def dict_at(container: dict[str, object], key: str) -> dict[str, object]:
     """``container[key]`` when it is a JSON object, else an empty dict."""
     value = container.get(key)
     if isinstance(value, dict):
@@ -84,19 +88,23 @@ def _epoch_to_utc(value: object) -> datetime | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     try:
-        return datetime.fromtimestamp(value, UTC)
+        # Arithmetic from epoch avoids Windows CRT's year-3001 limit in fromtimestamp().
+        return _UNIX_EPOCH + timedelta(seconds=value)
     except (OverflowError, OSError, ValueError):
         return None
 
 
-def _window_end(info: dict[str, object]) -> datetime | None:
-    """The five-hour window end one ``rate_limit_info`` carries, preferring unifiedWindows."""
-    unified = _dict_at(_dict_at(info, "unifiedWindows"), _FIVE_HOUR)
+def _five_hour_window_end(info: dict[str, object]) -> tuple[bool, datetime | None]:
+    """Whether *info* reports on the five-hour window, and its UTC reset time if valid."""
+    rate_limit_type = info.get("rateLimitType")
+    if rate_limit_type not in (None, _FIVE_HOUR):
+        return False, None
+    unified = dict_at(dict_at(info, "unifiedWindows"), _FIVE_HOUR)
     if "resetsAt" in unified:
-        return _epoch_to_utc(unified["resetsAt"])
-    if info.get("rateLimitType") == _FIVE_HOUR:
-        return _epoch_to_utc(info.get("resetsAt"))
-    return None
+        return True, _epoch_to_utc(unified["resetsAt"])
+    if rate_limit_type == _FIVE_HOUR:
+        return True, _epoch_to_utc(info.get("resetsAt"))
+    return False, None
 
 
 def _result_message(result: dict[str, object]) -> str | None:
@@ -152,12 +160,14 @@ def parse_ping_output(text: str) -> PingOutcome:
     status: object = None
     resets_at: datetime | None = None
     result: dict[str, object] | None = None
-    for event in _json_objects(text):
+    for event in json_objects(text):
         kind = event.get("type")
         if kind == "rate_limit_event":
-            info = _dict_at(event, "rate_limit_info")
-            status = info.get("status")
-            resets_at = _window_end(info)
+            info = dict_at(event, "rate_limit_info")
+            is_five_hour, window_end = _five_hour_window_end(info)
+            if is_five_hour:
+                status = info.get("status")
+                resets_at = window_end
         elif kind == "result":
             result = event
     return _classify(status, resets_at, result)
@@ -171,7 +181,7 @@ def describe_last_event(text: str) -> str:
     """
     if not text.strip():
         return "no output"
-    events = _json_objects(text)
+    events = json_objects(text)
     if not events:
         return "no complete event"
     last = events[-1]

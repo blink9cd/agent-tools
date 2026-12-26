@@ -83,6 +83,7 @@ def _answers() -> dict[tuple[str, str], list[RunResult]]:
     return {
         (ID_COMMAND, "-u"): [(0, "501\n", "")],
         (LAUNCHCTL, "bootout"): [_OK],
+        (LAUNCHCTL, "enable"): [_OK],
         (LAUNCHCTL, "bootstrap"): [_OK],
         (LAUNCHCTL, "print"): [_NOT_FOUND, _OK],
     }

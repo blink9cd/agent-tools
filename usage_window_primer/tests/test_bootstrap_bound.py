@@ -31,6 +31,7 @@ _STDIO_UTF8 = Path(stdio_utf8.__file__)
 _HELP_FORMATTER = _STDIO_UTF8.parent.parent / "help_formatter" / "help_formatter.py"
 _STATUS_PAGE_KIT = _STDIO_UTF8.parent.parent / "status_page_kit" / "status_page_kit.py"
 _ATOMIC_WRITE = _STDIO_UTF8.parent.parent / "atomic_write" / "atomic_write.py"
+_DESKTOP_NOTIFY = _STDIO_UTF8.parent.parent / "desktop_notify" / "desktop_notify.py"
 
 #: A generous ceiling for the child: a hung CLI must fail this suite, never hang it.
 _CHILD_TIMEOUT_SECONDS = 60.0
@@ -93,6 +94,7 @@ class PlantedAncestorTest(unittest.TestCase):
                 Path(bounded_run.__file__),
                 _STATUS_PAGE_KIT,
                 _ATOMIC_WRITE,
+                _DESKTOP_NOTIFY,
             ):
                 # The real copy where the repository keeps it, and a WORKING decoy above
                 # the checkout, so a wrong resolution still runs and leaves its mark.

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>Label</key>
+	<string>local.example.collector</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/example/collector</string>
+		<string>--mode</string>
+		<string>collect</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/var/tmp/example-logs/local.example.collector.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/var/tmp/example-logs/local.example.collector.out.log</string>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>WorkingDirectory</key>
+	<string>/opt/example</string>
+</dict>
+</plist>

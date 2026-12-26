@@ -25,6 +25,7 @@ import signed_app  # noqa: F401 - puts signed_app's src/ and its libraries on sy
 
 import app_icon
 import mk_bundle
+import sa_notarize
 import uwp_icon
 
 if TYPE_CHECKING:
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
 #: The app's icon drawings, committed beside the entry script by `uwp_icon`.
 LARGE_ICON: Final = uwp_icon.ICON_DIR / uwp_icon.LARGE_NAME
 SMALL_ICON: Final = uwp_icon.ICON_DIR / uwp_icon.SMALL_NAME
+#: Homebrew prefix-relative Python interpreter path for portable Cask builds.
+PORTABLE_PYTHON_REL: Final = "libexec/venv/bin/python"
+#: Homebrew prefix-relative menubar entry script path for portable Cask builds.
+PORTABLE_SCRIPT_REL: Final = "libexec/usage_window_primer_menubar/menubar.py"
+#: Homebrew prefix-relative primer script path for portable Cask builds.
+PORTABLE_PRIMER_SCRIPT_REL: Final = "libexec/usage_window_primer/usage_window_primer.py"
 
 
 def icon_resources(
@@ -52,15 +59,79 @@ OPTIONS: Final[mk_bundle.BundleOptions] = mk_bundle.BundleOptions(
 )
 
 
+def bundle_options(
+    *,
+    portable_formula: str | None = None,
+    secure_timestamp: bool = False,
+) -> mk_bundle.BundleOptions:
+    """Return `BundleOptions` for local or portable notarizable builds."""
+    if portable_formula is None and not secure_timestamp:
+        return OPTIONS
+    runtime = (
+        None
+        if portable_formula is None
+        else {
+            "formula": portable_formula,
+            "python_rel": PORTABLE_PYTHON_REL,
+            "script_rel": PORTABLE_SCRIPT_REL,
+            "scripts": {"primer": PORTABLE_PRIMER_SCRIPT_REL},
+        }
+    )
+    return mk_bundle.BundleOptions(
+        hardened_runtime=True,
+        plist_extra=OPTIONS.plist_extra,
+        resources=icon_resources,
+        secure_timestamp=secure_timestamp,
+        homebrew_runtime=runtime,
+    )
+
+
 def package_dir(host: Host) -> Path:
     """The Swift package folder: `app/` beside the entry script."""
     return host.script.parent / "app"
 
 
 def run_build(
-    host: Host, layout: Layout, package: Path, out_dir: Path, *, sign: bool
+    host: Host,
+    layout: Layout,
+    package: Path,
+    out_dir: Path,
+    *,
+    sign: bool,
+    portable_formula: str | None = None,
+    secure_timestamp: bool = False,
+    notarize_profile: str | None = None,
+    signing_config: str | None = None,
 ) -> int:  # pragma: only-on posix
     """Run `--mode build --out-dir DIR [--sign|--no-sign]` through `menubar_kit`."""
-    return mk_bundle.run_build(
-        host, layout, package, out_dir, sign=sign, options=OPTIONS
+    if notarize_profile is not None:
+        if not sign or not secure_timestamp:
+            raise mk_bundle.Refused(
+                "--notarize-profile requires signing and --secure-timestamp"
+            )
+        mk_bundle.validate_notarize_profile(notarize_profile)
+    options = bundle_options(
+        portable_formula=portable_formula, secure_timestamp=secure_timestamp
     )
+    code = mk_bundle.run_build(
+        host,
+        layout,
+        package,
+        out_dir,
+        sign=sign,
+        options=options,
+        signing_config=signing_config,
+    )
+    if notarize_profile is not None:
+        bundle = out_dir / layout.app_name
+        result = sa_notarize.notarize_bundle(
+            host,
+            bundle,
+            keychain_profile=notarize_profile,
+            out_zip=out_dir / f"{layout.app_name}.zip",
+        )
+        print(
+            f"notarized {result.zip_path} (sha256 {result.sha256})",
+            file=host.out,
+        )
+    return code

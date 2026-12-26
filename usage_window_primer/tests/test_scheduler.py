@@ -46,6 +46,7 @@ def _answers(**overrides: list[RunResult]) -> dict[tuple[str, str], list[RunResu
     answers: dict[tuple[str, str], list[RunResult]] = {
         (ID_COMMAND, "-u"): [(0, "501\n", "")],
         (LAUNCHCTL, "bootout"): [_OK],
+        (LAUNCHCTL, "enable"): [_OK],
         (LAUNCHCTL, "bootstrap"): [_OK],
         (LAUNCHCTL, "print"): [_OK],
     }
@@ -58,13 +59,15 @@ class SelectBackendTest(unittest.TestCase):
     """Windows gets the Task Scheduler backend; every other platform gets launchd."""
 
     def test_windows_gets_task_scheduler(self) -> None:
+        home = Path("/opt/fake/home")
         backend = select_backend(
             "win32",
             run=ScriptedRunner({}),
-            home=Path("/opt/fake/home"),
+            home=home,
             environ={},
         )
         self.assertEqual(backend.label, "Task Scheduler task")
+        self.assertEqual(getattr(backend, "_home", None), home)
 
     def test_non_windows_platforms_get_launchd(self) -> None:
         for platform in ("darwin", "linux"):
@@ -210,6 +213,7 @@ class LaunchdBackendTest(unittest.TestCase):
                 [ID_COMMAND, "-u"],
                 [LAUNCHCTL, "bootout", _TARGET],
                 [LAUNCHCTL, "print", _TARGET],
+                [LAUNCHCTL, "enable", _TARGET],
                 [LAUNCHCTL, "bootstrap", "gui/501", str(self.plist)],
                 [LAUNCHCTL, "print", _TARGET],
             ],

@@ -26,6 +26,7 @@ from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_LIMITED,
     OUTCOME_OK,
     OUTCOME_SIGNED_OUT,
+    OUTCOME_TIMED_OUT,
 )
 
 # Deterministic Hypothesis profile matching test_usage_window_primer.py, registered at
@@ -106,6 +107,17 @@ class ParseAgyUsageJsonTest(unittest.TestCase):
                 weekly_resets_at=_FUTURE_WEEKLY,
             ),
         )
+
+    def test_integer_too_large_for_a_float_reads_as_no_fraction(self) -> None:
+        bucket = {
+            "id": "3p-5h",
+            "remaining_fraction": 10**400,
+            "reset_time": _FUTURE_5H.isoformat(),
+        }
+        snapshot = parse_agy_usage_json(
+            _usage_payload([{"buckets": [bucket]}]), "", 0, now=_NOW
+        )
+        self.assertIsNone(snapshot.buckets[AGY_3P_TARGET].five_hour_remaining)
 
     def test_missing_remaining_fraction_keeps_valid_future_reset_time(self) -> None:
         stdout = _usage_payload(
@@ -307,9 +319,9 @@ class ParseAgyUsageJsonTest(unittest.TestCase):
         self.assertEqual(snapshot.outcome, "failed")
         self.assertEqual(snapshot.detail, "exit 1: connection refused")
 
-        empty = parse_agy_usage_json("", "", 124, now=_NOW)
+        empty = parse_agy_usage_json("", "", 2, now=_NOW)
         self.assertEqual(empty.outcome, "failed")
-        self.assertEqual(empty.detail, "exit 124: agy usage failed")
+        self.assertEqual(empty.detail, "exit 2: agy usage failed")
 
     def test_unparseable_or_missing_groups_on_exit_zero(self) -> None:
         bad_json = parse_agy_usage_json("{truncated", "", 0, now=_NOW)
@@ -399,7 +411,7 @@ class ParseAgyPingOutputTest(unittest.TestCase):
         self.assertEqual(empty_is_error.detail, "CLI error: agy ping failed")
 
         timeout = parse_agy_ping_output("", "timed out after 120s", 124)
-        self.assertEqual(timeout.kind, OUTCOME_FAILED)
+        self.assertEqual(timeout.kind, OUTCOME_TIMED_OUT)
         self.assertEqual(timeout.detail, "exit 124: timed out after 120s")
 
         empty_fail = parse_agy_ping_output("", "", 2)
@@ -449,7 +461,7 @@ class AgyOutputFuzzTest(unittest.TestCase):
         self, stdout: str, stderr: str, exit_code: int
     ) -> None:
         snapshot = parse_agy_usage_json(stdout, stderr, exit_code, now=_NOW)
-        self.assertIn(snapshot.outcome, ("ok", "signed_out", "failed"))
+        self.assertIn(snapshot.outcome, ("ok", "signed_out", "failed", "timed_out"))
         latest = _NOW + timedelta(hours=5, minutes=15)
         for bucket in snapshot.buckets.values():
             if bucket.five_hour_remaining is not None:
@@ -472,7 +484,13 @@ class AgyOutputFuzzTest(unittest.TestCase):
         outcome = parse_agy_ping_output(stdout, stderr, exit_code)
         self.assertIn(
             outcome.kind,
-            (OUTCOME_OK, OUTCOME_LIMITED, OUTCOME_FAILED, OUTCOME_SIGNED_OUT),
+            (
+                OUTCOME_OK,
+                OUTCOME_LIMITED,
+                OUTCOME_FAILED,
+                OUTCOME_SIGNED_OUT,
+                OUTCOME_TIMED_OUT,
+            ),
         )
         self.assertIsNone(outcome.resets_at)
         self.assertIsInstance(outcome.detail, str)

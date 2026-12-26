@@ -18,36 +18,13 @@ public struct StatusLine: Equatable, Sendable {
   }
 }
 
-/// One enabled target's compact status row in the menu's STATUS section.
-public struct TargetRow: Equatable, Sendable {
-  /// Stable target identifier (`"claude"`, `"agy_gemini"`, `"agy_3p"`).
-  public let id: String
-  /// Short label on the leading edge (`"Claude"`, `"Gemini 5h"`, `"3P 5h"`).
-  public let label: String
-  /// Compact status summary on the trailing edge.
-  public let value: String
-  /// Whether to highlight the value in warning orange.
-  public let warn: Bool
-  /// Per-target health light.
-  public let light: Light
-
-  /// Create a target status row.
-  public init(id: String, label: String, value: String, warn: Bool = false, light: Light = .good) {
-    self.id = id
-    self.label = label
-    self.value = value
-    self.warn = warn
-    self.light = light
-  }
-}
-
 /// One per-target toggle entry shown in the Settings disclosure.
 public struct TargetToggle: Equatable, Sendable {
   /// Stable target identifier (`"claude"`, `"agy_gemini"`, `"agy_3p"`).
   public let id: String
   /// Display label shown in Settings.
   public let label: String
-  /// Whether the target is currently enabled in `config.json`.
+  /// Whether this switch's setting is on in `config.json`.
   public let enabled: Bool
 
   /// Create a target toggle entry.
@@ -55,23 +32,6 @@ public struct TargetToggle: Equatable, Sendable {
     self.id = id
     self.label = label
     self.enabled = enabled
-  }
-}
-
-/// Conditional health summary shown when the primer is off, needs attention, or failing.
-public struct HealthSummary: Equatable, Sendable {
-  /// Health light for the row.
-  public let light: Light
-  /// Row name.
-  public let name: String
-  /// Concise status detail (the badge).
-  public let detail: String
-
-  /// Create a health summary row.
-  public init(light: Light, name: String, detail: String) {
-    self.light = light
-    self.name = name
-    self.detail = detail
   }
 }
 
@@ -89,16 +49,29 @@ public struct Menu: Equatable, Sendable {
   public let barSpoken: String
   /// Short status badge text.
   public let badge: String
-  /// Compact per-target rows for currently enabled targets.
-  public let targetRows: [TargetRow]
-  /// Global status rows (Schedule).
+  /// The STATUS section's groups: each target whose usage is shown or whose pings need a look.
+  public let usageGroups: [UsageGroup]
+  /// Global status rows (Checks).
   public let statusRows: [StatusLine]
-  /// Per-target toggles in canonical display order for Settings.
-  public let targetToggles: [TargetToggle]
-  /// Conditional health row, nil when healthy (`.good`).
-  public let healthRow: HealthSummary?
+  /// The SHOW USAGE switches, in canonical display order.
+  public let usageToggles: [TargetToggle]
+  /// The SEND PINGS switches, in canonical display order.
+  public let pingToggles: [TargetToggle]
+  /// The rows that need a look, one per failing target or unreadable file, or the row of a
+  /// primer that is off; empty when all is well.
+  public let healthRows: [HealthSummary]
+  /// The rows the user has acknowledged.
+  public let acknowledgedRows: [HealthSummary]
   /// Whether Ping Now is currently enabled.
   public let pingNowEnabled: Bool
+
+  /// The problems Acknowledge all acknowledges.
+  public var acknowledgeable: [Problem] {
+    healthRows.filter(\.offersAcknowledge).map(\.problem)
+  }
+
+  /// Whether to offer Acknowledge all: only where it saves a click.
+  public var offersAcknowledgeAll: Bool { acknowledgeable.count > 1 }
 }
 
 /// Inputs needed to derive a `Menu` at a point in time.
@@ -106,7 +79,7 @@ public struct MenuInput: Equatable, Sendable {
   /// Whether the primer launchd agent is enabled.
   public let primerOn: Bool
   /// Loaded, missing, or unreadable `state.json`.
-  public let state: StateLoad<PrimerStateSnapshot>
+  public internal(set) var state: StateLoad<PrimerStateSnapshot>
   /// Loaded, missing, or unreadable `config.json`.
   public let config: StateLoad<PrimerConfigSnapshot>
   /// Current wall-clock instant.
@@ -119,6 +92,10 @@ public struct MenuInput: Equatable, Sendable {
   public let pingInFlight: Bool
   /// Whether settings loaded cleanly so commands can run.
   public let canRunCommands: Bool
+  /// When the Mac last woke or started, or nil when that is not known.
+  public let awakeSince: Date?
+  /// What the user has acknowledged, brought up to date with this reading.
+  public var acknowledgments = Acknowledgments()
 
   /// Create a `MenuInput`.
   public init(
@@ -129,7 +106,8 @@ public struct MenuInput: Equatable, Sendable {
     calendar: Calendar,
     version: String,
     pingInFlight: Bool,
-    canRunCommands: Bool
+    canRunCommands: Bool,
+    awakeSince: Date? = nil
   ) {
     self.primerOn = primerOn
     self.state = state
@@ -139,46 +117,39 @@ public struct MenuInput: Equatable, Sendable {
     self.version = version
     self.pingInFlight = pingInFlight
     self.canRunCommands = canRunCommands
+    self.awakeSince = awakeSince
   }
 }
 
 /// Pure derivation of `Menu` from primer state, config, launchd switch state, and clock.
 public enum MenuModel {
-  /// Consecutive-failure threshold that escalates from attention (orange) to failed (red).
-  public static let failedThreshold = 12
-  /// Outcome value indicating CLI authentication has expired.
-  public static let signedOutOutcome = "signed_out"
-  /// Outcome value indicating the target paused for the weekly quota floor.
-  public static let weeklyGuardedOutcome = "weekly_guarded"
   /// Seconds in one minute.
   private static let secondsPerMinute = 60
+  /// Badge while a manual ping runs.
+  private static let pingingBadge = "Pinging…"
   /// Minutes in one hour.
   private static let minutesPerHour = 60
-  /// Multiplier turning a `[0.0, 1.0]` fraction into an integer percentage.
-  private static let percentScale: Double = 100
 
-  /// Build the menu model for `input`.
-  public static func build(_ input: MenuInput) -> Menu {
-    let evaluation = evaluate(
-      primerOn: input.primerOn, state: input.state, config: input.config, now: input.now)
-    let badge = input.pingInFlight ? "Pinging…" : evaluation.badge
-    let bar = BarState(count: nil, dot: evaluation.dot)
-    let healthRow: HealthSummary? =
-      evaluation.light == .good
-      ? nil
-      : HealthSummary(light: evaluation.light, name: "Primer", detail: badge)
-    let statusRows = [scheduleLine(config: input.config, now: input.now, calendar: input.calendar)]
+  /// Build the menu model for `recorded`, its state read as it stands since the Mac last woke.
+  public static func build(_ recorded: MenuInput) -> Menu {
+    let input = recorded.countedAfterGap()
+    let report = HealthReport.of(input)
+    let split = ProblemSplit(report.rows, acknowledgments: input.acknowledgments) { $0.problem }
+    let badge = input.pingInFlight ? pingingBadge : report.badge(split)
+    let statusRows = [checksLine(config: input.config, now: input.now, calendar: input.calendar)]
     return Menu(
       title: Settings.displayName,
       version: input.version,
-      light: evaluation.light,
-      bar: bar,
+      light: split.worst ?? report.calmLight,
+      bar: split.bar,
       barSpoken: "\(Settings.displayName): \(badge)",
       badge: badge,
-      targetRows: evaluation.targetRows,
+      usageGroups: usageGroups(input, quiet: Set(split.acknowledged.map(\.problem.id))),
       statusRows: statusRows,
-      targetToggles: buildTargetToggles(config: input.config),
-      healthRow: healthRow,
+      usageToggles: toggles(input) { $0.showsUsage($1) },
+      pingToggles: toggles(input) { $0.isEnabled($1) },
+      healthRows: split.active + [report.offRow].compactMap { $0 },
+      acknowledgedRows: split.acknowledged,
       pingNowEnabled: input.canRunCommands && !input.pingInFlight)
   }
 
@@ -200,198 +171,49 @@ public enum MenuModel {
     return "\(minutes)m"
   }
 
-  private struct Evaluation {
-    let light: Light
-    let dot: BarDot?
-    let badge: String
-    let targetRows: [TargetRow]
+  private static func isUnreadable(_ input: MenuInput) -> Bool {
+    if case .unreadable = input.state { return true }
+    if case .unreadable = input.config { return true }
+    return false
   }
 
-  private struct TargetEvaluation {
-    let descriptor: TargetDescriptor
-    let light: Light
-    let badge: String
-    let rowValue: String
-    let warn: Bool
-    let openRemaining: TimeInterval?
-    let weeklyGuarded: Bool
+  /// The STATUS groups: none while the primer is off or a file cannot be read, since the
+  /// numbers would be stale or absent.
+  private static func usageGroups(_ input: MenuInput, quiet: Set<String>) -> [UsageGroup] {
+    guard input.primerOn, !isUnreadable(input) else { return [] }
+    return UsageGroup.build(
+      config: input.config, state: input.state, now: input.now, calendar: input.calendar,
+      quiet: quiet)
   }
 
-  private static func evaluate(
-    primerOn: Bool,
-    state: StateLoad<PrimerStateSnapshot>,
-    config: StateLoad<PrimerConfigSnapshot>,
-    now: Date
-  ) -> Evaluation {
-    guard primerOn else {
-      return Evaluation(light: .off, dot: nil, badge: "Off", targetRows: [])
-    }
-    if case .unreadable = state {
-      return Evaluation(light: .failed, dot: .failed, badge: "State unreadable", targetRows: [])
-    }
-    if case .unreadable = config {
-      return Evaluation(light: .failed, dot: .failed, badge: "State unreadable", targetRows: [])
-    }
-    let enabled = enabledDescriptors(config: config)
-    guard !enabled.isEmpty else {
-      return Evaluation(light: .off, dot: nil, badge: "Off", targetRows: [])
-    }
-    guard case .loaded(let snapshot) = state else {
-      return Evaluation(light: .attention, dot: .attention, badge: "No state yet", targetRows: [])
-    }
-    return aggregate(enabled: enabled, snapshot: snapshot, now: now)
-  }
-
-  private static func enabledDescriptors(
-    config: StateLoad<PrimerConfigSnapshot>
-  ) -> [TargetDescriptor] {
-    if case .loaded(let cfg) = config {
-      return PrimerTargets.all.filter { cfg.isEnabled($0.id) }
-    }
-    return PrimerTargets.all.filter { $0.id == PrimerTargets.claude }
-  }
-
-  private static func aggregate(
-    enabled: [TargetDescriptor],
-    snapshot: PrimerStateSnapshot,
-    now: Date
-  ) -> Evaluation {
-    let evaluations = enabled.map { descriptor in
-      let targetState = snapshot.targets[descriptor.id] ?? .empty
-      return evaluateTarget(descriptor, state: targetState, now: now)
-    }
-    let rows = evaluations.map { eval in
-      TargetRow(
-        id: eval.descriptor.id,
-        label: eval.descriptor.statusLabel,
-        value: eval.rowValue,
-        warn: eval.warn,
-        light: eval.light)
-    }
-    if let failed = evaluations.first(where: { $0.light == .failed }) {
-      let badge =
-        evaluations.count == 1
-        ? failed.badge
-        : "\(failed.descriptor.statusLabel): \(failed.badge)"
-      return Evaluation(light: .failed, dot: .failed, badge: badge, targetRows: rows)
-    }
-    if let attention = evaluations.first(where: { $0.light == .attention }) {
-      let badge =
-        evaluations.count == 1
-        ? attention.badge
-        : "\(attention.descriptor.statusLabel): \(attention.badge)"
-      return Evaluation(light: .attention, dot: .attention, badge: badge, targetRows: rows)
-    }
-    let badge = aggregateGoodBadge(evaluations)
-    return Evaluation(light: .good, dot: nil, badge: badge, targetRows: rows)
-  }
-
-  private static func aggregateGoodBadge(_ evaluations: [TargetEvaluation]) -> String {
-    if evaluations.count == 1 {
-      return evaluations[0].badge
-    }
-    if let soonest = evaluations.compactMap(\.openRemaining).min() {
-      return "Open · \(formatRemaining(soonest))"
-    }
-    if evaluations.contains(where: \.weeklyGuarded) {
-      return "Weekly paused"
-    }
-    return "Waiting"
-  }
-
-  private static func evaluateTarget(
-    _ descriptor: TargetDescriptor,
-    state: TargetStateSnapshot,
-    now: Date
-  ) -> TargetEvaluation {
-    if state.lastOutcome == signedOutOutcome {
-      return TargetEvaluation(
-        descriptor: descriptor, light: .attention, badge: "Paused (signed out)",
-        rowValue: "Paused (signed out)", warn: true, openRemaining: nil, weeklyGuarded: false)
-    }
-    if state.lastOutcome == weeklyGuardedOutcome {
-      let rowValue: String
-      if let weekly = state.weeklyRemaining {
-        rowValue = "Weekly paused · wk \(formatPercent(weekly))%"
-      } else {
-        rowValue = "Weekly paused"
-      }
-      return TargetEvaluation(
-        descriptor: descriptor, light: .good, badge: "Weekly paused",
-        rowValue: rowValue, warn: false, openRemaining: nil, weeklyGuarded: true)
-    }
-    if state.consecutiveFailures >= failedThreshold {
-      let text = "Failing (\(state.consecutiveFailures))"
-      return TargetEvaluation(
-        descriptor: descriptor, light: .failed, badge: text,
-        rowValue: text, warn: true, openRemaining: nil, weeklyGuarded: false)
-    }
-    if state.consecutiveFailures >= 1 {
-      let noun = state.consecutiveFailures == 1 ? "failure" : "failures"
-      let text = "\(state.consecutiveFailures) \(noun)"
-      return TargetEvaluation(
-        descriptor: descriptor, light: .attention, badge: text,
-        rowValue: text, warn: true, openRemaining: nil, weeklyGuarded: false)
-    }
-    if let end = state.windowEndsAt, now < end {
-      let remaining = end.timeIntervalSince(now)
-      let base = "Open · \(formatRemaining(remaining))"
-      let suffix = quotaSuffix(
-        fiveHour: state.fiveHourRemaining, weekly: state.weeklyRemaining)
-      return TargetEvaluation(
-        descriptor: descriptor, light: .good, badge: base,
-        rowValue: base + suffix, warn: false, openRemaining: remaining, weeklyGuarded: false)
-    }
-    return TargetEvaluation(
-      descriptor: descriptor, light: .good, badge: "Waiting",
-      rowValue: "Waiting", warn: false, openRemaining: nil, weeklyGuarded: false)
-  }
-
-  private static func quotaSuffix(fiveHour: Double?, weekly: Double?) -> String {
-    switch (fiveHour, weekly) {
-    case (let five?, let weeklyVal?):
-      return " · \(formatPercent(five))% (wk \(formatPercent(weeklyVal))%)"
-    case (let five?, nil):
-      return " · \(formatPercent(five))%"
-    case (nil, let weeklyVal?):
-      return " · wk \(formatPercent(weeklyVal))%"
-    case (nil, nil):
-      return ""
-    }
-  }
-
-  private static func formatPercent(_ fraction: Double) -> Int {
-    Int((fraction * percentScale).rounded())
-  }
-
-  private static func buildTargetToggles(
-    config: StateLoad<PrimerConfigSnapshot>
+  /// One switch per target, on when `isOn` says so of a loaded config.
+  private static func toggles(
+    _ input: MenuInput, isOn: (PrimerConfigSnapshot, String) -> Bool
   ) -> [TargetToggle] {
     PrimerTargets.all.map { descriptor in
-      let enabled: Bool
-      if case .loaded(let cfg) = config {
-        enabled = cfg.isEnabled(descriptor.id)
-      } else {
-        enabled = false
+      var enabled = false
+      if case .loaded(let config) = input.config {
+        enabled = isOn(config, descriptor.id)
       }
-      return TargetToggle(id: descriptor.id, label: descriptor.settingsLabel, enabled: enabled)
+      return TargetToggle(
+        id: descriptor.id, label: descriptor.name(in: input.state), enabled: enabled)
     }
   }
 
-  private static func scheduleLine(
+  private static func checksLine(
     config: StateLoad<PrimerConfigSnapshot>, now: Date, calendar: Calendar
   ) -> StatusLine {
     switch config {
     case .unreadable:
-      return StatusLine(label: "Schedule", value: "Unreadable", warn: true)
+      return StatusLine(label: "Checks", value: "Unreadable", warn: true)
     case .missing:
-      return StatusLine(label: "Schedule", value: "Not configured")
+      return StatusLine(label: "Checks", value: "Not configured")
     case .loaded(let cfg):
       if let start = cfg.start, now < start {
         let clock = StatusTime.text(start, now: now, calendar: calendar)
-        return StatusLine(label: "Schedule", value: "Starts \(clock) · every \(cfg.pollMinutes)m")
+        return StatusLine(label: "Checks", value: "Starts \(clock) · every \(cfg.pollMinutes)m")
       }
-      return StatusLine(label: "Schedule", value: "Every \(cfg.pollMinutes)m")
+      return StatusLine(label: "Checks", value: "Every \(cfg.pollMinutes)m")
     }
   }
 }

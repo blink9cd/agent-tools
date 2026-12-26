@@ -237,13 +237,13 @@ class FormatStatusTest(unittest.TestCase):
             state_dir=Path("/opt/fake/state"),
             job=("launchd agent", "loaded"),
         )
-        self.assertIn("[Claude CLI]", text)
+        self.assertIn("[Claude]", text)
         self.assertIn("disabled", text)
-        self.assertIn("[Gemini 5h]", text)
+        self.assertIn("[Gemini]", text)
         self.assertIn("80%", text)
         self.assertIn("65%", text)
         self.assertIn(format_local(weekly_reset), text)
-        self.assertIn("[3P 5h]", text)
+        self.assertIn("[Antigravity other models]", text)
         self.assertIn("guarded (weekly floor reached)", text)
         self.assertIn("scheduler (launchd agent)", text)
         self.assertIn("loaded", text)

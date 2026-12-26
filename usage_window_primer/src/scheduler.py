@@ -123,9 +123,10 @@ def select_backend(
 ) -> SchedulerBackend:
     """The backend for *platform*: Task Scheduler on win32, launchd everywhere else.
 
-    *home* places launchd's plist; *environ* names the Task Scheduler logon user;
-    *tray_layout* names the app launchd's plist names, and *launcher* which program it
-    runs; None reads none and keeps the direct form. Task Scheduler takes neither.
+    *home* places launchd's plist and Task Scheduler's cached XML; *environ* names the
+    Task Scheduler logon user; *tray_layout* names the app launchd's plist names, and
+    *launcher* which program it runs; None reads none and keeps the direct form. Task
+    Scheduler takes neither.
     """
     # Both backends are imported here rather than at the top: each imports this module's
     # AgentError, InstallRequest, and validate_poll_minutes, so a top-level import would
@@ -135,7 +136,7 @@ def select_backend(
     if platform == "win32":
         from task_agent import TaskSchedulerBackend
 
-        return TaskSchedulerBackend(run, environ)
+        return TaskSchedulerBackend(run, environ, home=home)
     from launch_agent import LaunchdBackend
 
     return LaunchdBackend(run, home, tray_layout=tray_layout, launcher=launcher)

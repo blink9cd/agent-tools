@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// How reading one small file ended. The live layer's reader produces it; the core turns it
 /// into a value or a problem description.
@@ -25,7 +26,7 @@ public struct SettingsProblem: Error, Equatable, Sendable {
 }
 
 /// The installer's `settings.json`: the interpreter, scripts, state paths, and launchd label.
-public struct Settings: Decodable, Equatable, Sendable {
+public struct Settings: Codable, Equatable, Sendable {
   /// The largest settings file read, in bytes.
   public static let sizeLimit = 64 * 1024
   /// The one format this build reads.
@@ -89,6 +90,41 @@ public struct Settings: Decodable, Equatable, Sendable {
     case primerLabel = "primer_label"
   }
 
+  /// Encode this `Settings` value as sorted, pretty-printed UTF-8 JSON with trailing newline.
+  public func encodedJSON() throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    var data = try encoder.encode(self)
+    data.append(0x0A)
+    return data
+  }
+
+  /// Build and validate a repaired format-1 `Settings` pointing at `python` and `primerScript`.
+  public static func repaired(
+    python: String,
+    menubar: String,
+    primerScript: String,
+    home: String,
+    primerLabel: String = defaultPrimerLabel
+  ) -> Result<Settings, SettingsProblem> {
+    let stateDir = (home as NSString).appendingPathComponent(defaultStateDirRelativePath)
+    let statusHTML = (stateDir as NSString).appendingPathComponent("status.html")
+    let logFile = (stateDir as NSString).appendingPathComponent("usage_window_primer.log")
+    let candidate = Settings(
+      format: supportedFormat,
+      python: python,
+      menubar: menubar,
+      primerScript: primerScript,
+      stateDir: stateDir,
+      statusHTML: statusHTML,
+      logFile: logFile,
+      primerLabel: primerLabel)
+    guard let data = try? candidate.encodedJSON() else {  // coverage: ignore: encode cannot fail
+      return .failure(SettingsProblem(text: "could not encode repaired settings"))
+    }
+    return read(.data(data))
+  }
+
   /// Decode `read` into validated `Settings`, or return a `SettingsProblem`.
   public static func read(_ read: FileRead) -> Result<Settings, SettingsProblem> {
     switch read {
@@ -118,12 +154,12 @@ public struct Settings: Decodable, Equatable, Sendable {
     return .success(settings)
   }
 
-  /// Whether `value` contains any ASCII control character (`0x00...0x1F` or `0x7F`).
+  /// Whether `value` contains any Unicode control character (C0, DEL, or C1).
   private static func hasControlChar(_ value: String) -> Bool {
-    value.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
+    value.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
-  /// Whether `path` is a non-empty absolute path free of ASCII control characters.
+  /// Whether `path` is a non-empty absolute path free of control characters.
   private static func isValidAbsolutePath(_ path: String) -> Bool {
     path.hasPrefix("/") && !hasControlChar(path)
   }
@@ -140,5 +176,111 @@ public struct Settings: Decodable, Equatable, Sendable {
       settings.stateDir, settings.statusHTML, settings.logFile,
     ]
     return paths.allSatisfy(isValidAbsolutePath) && isValidLabel(settings.primerLabel)
+  }
+
+  /// Resolved settings plus an optional synthesized Homebrew `PATH`.
+  public struct Loaded: Equatable, Sendable {
+    /// The resolved tray settings.
+    public let settings: Settings
+    /// Synthesized child `PATH` when loaded from bundled Homebrew metadata, else `nil`.
+    public let path: String?
+
+    /// Construct a loaded settings result.
+    public init(settings: Settings, path: String?) {
+      self.settings = settings
+      self.path = path
+    }
+  }
+
+  /// Injectable filesystem and environment lookup used when resolving Homebrew metadata.
+  public struct HomebrewLookup: Sendable {
+    /// The user's home directory path.
+    public let home: String
+    /// Homebrew roots searched in order.
+    public let roots: [String]
+    /// Inherited `PATH` environment value, if any.
+    public let inheritedPath: String?
+    /// Injectable directory, regular-file, and executable probes.
+    public let probes: HomebrewProbes
+
+    /// Construct a lookup configuration.
+    public init(
+      home: String,
+      roots: [String] = HomebrewRuntime.defaultRoots,
+      inheritedPath: String? = nil,
+      probes: HomebrewProbes
+    ) {
+      self.home = home
+      self.roots = roots
+      self.inheritedPath = inheritedPath
+      self.probes = probes
+    }
+  }
+
+  /// Build `Settings` from a resolved portable Homebrew runtime and user `home`.
+  public static func fromHomebrewRuntime(
+    _ runtime: ResolvedHomebrewRuntime,
+    home: String
+  ) -> Result<Settings, SettingsProblem> {
+    guard let primerScript = runtime.scripts["primer"] else {
+      return .failure(SettingsProblem(text: "bundled homebrew runtime missing primer script"))
+    }
+    let stateDir = (home as NSString).appendingPathComponent(defaultStateDirRelativePath)
+    let statusHTML = (stateDir as NSString).appendingPathComponent("status.html")
+    let logFile = (stateDir as NSString).appendingPathComponent("usage_window_primer.log")
+    return .success(
+      Settings(
+        format: supportedFormat,
+        python: runtime.python,
+        menubar: runtime.script,
+        primerScript: primerScript,
+        stateDir: stateDir,
+        statusHTML: statusHTML,
+        logFile: logFile,
+        primerLabel: defaultPrimerLabel
+      ))
+  }
+
+  /// Load local `settings.json` when present; otherwise fall back to bundled
+  /// `homebrew-runtime.json` and resolve the backing Homebrew formula at runtime.
+  public static func load(
+    settingsExists: Bool,
+    loadSettings: () -> Result<Settings, SettingsProblem>,
+    readBundledRuntime: () -> FileRead,
+    lookup: HomebrewLookup
+  ) -> Result<Loaded, SettingsProblem> {
+    HomebrewRuntime.loadWithFallback(
+      settingsExists: settingsExists,
+      loadSettings: { loadSettings().map { Loaded(settings: $0, path: nil) } },
+      loadBundledRuntime: {
+        switch readBundledRuntime() {
+        case .missing:
+          return .failure(SettingsProblem(text: "settings file missing"))
+        case .tooLarge:
+          return .failure(SettingsProblem(text: "bundled homebrew runtime too large"))
+        case .failed(let reason):
+          return .failure(SettingsProblem(text: "bundled homebrew runtime unreadable: \(reason)"))
+        case .data(let data):
+          switch HomebrewRuntimeSpec.decode(data) {
+          case .failure(let error):
+            return .failure(SettingsProblem(text: error.description))
+          case .success(let runtimeConfig):
+            switch HomebrewRuntime.resolve(
+              runtimeConfig,
+              roots: lookup.roots,
+              inheritedPath: lookup.inheritedPath,
+              probes: lookup.probes
+            ) {
+            case .failure(let error):
+              return .failure(SettingsProblem(text: error.description))
+            case .success(let resolved):
+              return fromHomebrewRuntime(resolved, home: lookup.home).map {
+                Loaded(settings: $0, path: resolved.path)
+              }
+            }
+          }
+        }
+      }
+    )
   }
 }

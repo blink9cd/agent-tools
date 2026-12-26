@@ -18,11 +18,12 @@ from pathlib import Path
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT / "src"))
 
-from failure_alert import OSASCRIPT, Alert, send_alert  # noqa: E402 - import follows the sys.path bootstrap above
+from failure_alert import Alert, send_alert  # noqa: E402 - import follows the sys.path bootstrap above
+import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from process_run import run_process  # noqa: E402 - same bootstrap
 
 LIVE = os.environ.get("USAGE_WINDOW_PRIMER_LIVE_NOTIFY") == "1"
-HAS_OSASCRIPT = shutil.which(OSASCRIPT) is not None
+HAS_OSASCRIPT = shutil.which(desktop_notify.OSASCRIPT) is not None
 
 
 @unittest.skipUnless(

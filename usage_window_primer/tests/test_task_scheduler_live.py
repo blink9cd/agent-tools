@@ -8,9 +8,9 @@ gone.
 
 Opt-in with ``USAGE_WINDOW_PRIMER_LIVE_TASK=1`` because it writes to the real Task Scheduler; it is
 skipped, not failed, without that variable or off Windows. The probe never touches the
-real ``\UsageWindowPrimer\Tick`` task: it lives under its own folder with a random name, its
-state directory is a temporary one, and a cleanup deletes it even when an assertion
-fails.
+real ``\LocalAgents\local.usage-window-primer`` task: it uses a random probe job name
+under ``\LocalAgents\``, a temporary home and state directory, and a cleanup deletes it
+even when an assertion fails.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import sys
 import tempfile
 import unittest
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
@@ -29,15 +29,14 @@ sys.path.insert(0, str(_TOOL_ROOT / "src"))
 from process_run import run_process  # noqa: E402 - import follows the sys.path bootstrap above
 from scheduler import InstallRequest  # noqa: E402 - same bootstrap
 from task_agent import (  # noqa: E402 - same bootstrap
-    schtasks_path,
     SCHTASKS_TIMEOUT_SECONDS,
     TaskSchedulerBackend,
+    schtasks_path,
 )
 
 LIVE = (
     sys.platform == "win32" and os.environ.get("USAGE_WINDOW_PRIMER_LIVE_TASK") == "1"
 )
-PROBE_FOLDER = "\\UsageWindowPrimerProbe\\"
 # Eight hex digits keep concurrent or leftover probes apart without a long name.
 PROBE_SUFFIX_LENGTH = 8
 POLL_MINUTES = 30
@@ -62,19 +61,23 @@ class LiveTaskSchedulerTest(unittest.TestCase):
     """Install, read back, uninstall and read back a probe task in the real scheduler."""
 
     def test_a_probe_task_registers_and_unregisters(self) -> None:
-        task_name = f"{PROBE_FOLDER}Probe{uuid.uuid4().hex[:PROBE_SUFFIX_LENGTH]}"
-        self.addCleanup(_delete_probe, task_name)
-        backend = TaskSchedulerBackend(
-            run_process,
-            os.environ,
-            task_name=task_name,
-            now_local=lambda: datetime.now() + START_DELAY,
+        job_name = (
+            f"local.usage-window-primer.probe-{uuid.uuid4().hex[:PROBE_SUFFIX_LENGTH]}"
         )
+        task_name = f"\\LocalAgents\\{job_name}"
+        self.addCleanup(_delete_probe, task_name)
         with tempfile.TemporaryDirectory() as tmp:
+            backend = TaskSchedulerBackend(
+                run_process,
+                os.environ,
+                home=Path(tmp),
+                job_name=job_name,
+                today=lambda: date.today() + START_DELAY,
+            )
             request = InstallRequest(
                 python=sys.executable,
                 script=str(_TOOL_ROOT / "usage_window_primer.py"),
-                state_dir=Path(tmp),
+                state_dir=Path(tmp) / "state",
                 poll_minutes=POLL_MINUTES,
             )
             backend.install(request)

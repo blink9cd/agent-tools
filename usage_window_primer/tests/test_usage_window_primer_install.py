@@ -49,6 +49,7 @@ def _launchd_answers(
     answers: dict[tuple[str, str], list[RunResult]] = {
         (ID_COMMAND, "-u"): [(0, "501\n", "")],
         (LAUNCHCTL, "bootout"): [_OK],
+        (LAUNCHCTL, "enable"): [_OK],
         (LAUNCHCTL, "bootstrap"): [_OK],
         (LAUNCHCTL, "print"): [_NOT_FOUND, _OK],
     }
@@ -90,7 +91,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(
             load_config(self.state_dir),
-            make_config(claude_path=str(self.claude)),
+            make_config(claude_path=str(self.claude), show_usage=("claude",)),
         )
         job = plistlib.loads(self.plist.read_bytes())
         self.assertEqual(
@@ -116,20 +117,25 @@ class InstallTest(unittest.TestCase):
         # beside it, but only after config.json is recorded, and before any schtasks
         # call, so the runner is given no answers at all.
         local = self.home / "AppData" / "Local"
-        # The backend stats the real filesystem, so the interpreter sits in a folder
-        # this test made without pythonw.exe. Off Windows the backend reads the path
-        # as a Windows one, which names a relative file; running from the temp home
-        # keeps that lookup inside a folder this test owns too.
-        python = self.home / "Python" / "python.exe"
-        python.parent.mkdir()
-        python.write_bytes(b"")
+        # The backend requires an absolute local Windows interpreter path and stats the
+        # real filesystem for pythonw.exe beside it. On Windows, put python.exe inside
+        # this test's temp home with no pythonw.exe beside it; on POSIX, a Windows-drive
+        # path satisfies the validator while resolving to an absent relative path inside
+        # the temp home when chdir'd there.
+        if sys.platform == "win32":
+            python_path = self.home / "Python" / "python.exe"
+            python_path.parent.mkdir()
+            python_path.write_bytes(b"")
+            python = str(python_path)
+        else:
+            python = "C:\\fake\\Python\\python.exe"
         seams, runner, _out, err = make_seams(
             self.home,
             {},
             claude=str(self.claude),
             platform="win32",
             environ={"LOCALAPPDATA": str(local)},
-            python=str(python),
+            python=python,
         )
         with contextlib.chdir(self.home):
             code = main(["--mode", "install"], seams=seams)
@@ -372,7 +378,11 @@ class UninstallTest(unittest.TestCase):
 
 
 # One /Query row as schtasks /FO CSV /NH prints it: TaskName, Next Run Time, Status.
-_QUERY_ROW: RunResult = (0, '"\\UsageWindowPrimer\\Tick","N/A","Ready"\n', "")
+_QUERY_ROW: RunResult = (
+    0,
+    '"\\LocalAgents\\local.usage-window-primer","N/A","Ready"\n',
+    "",
+)
 _QUERY_GONE: RunResult = (1, "", "ERROR: The system cannot find the file specified.\n")
 
 
@@ -387,10 +397,17 @@ class WindowsLifecycleTest(unittest.TestCase):
         self.claude.parent.mkdir()
         self.claude.write_bytes(b"#!/bin/sh\n")
         # A python.org layout: pythonw.exe beside the interpreter that runs install.
-        self.python = self.home / "Python" / "python.exe"
-        self.python.parent.mkdir()
-        for name in ("python.exe", "pythonw.exe"):
-            (self.python.parent / name).write_bytes(b"")
+        # JobSpec requires an absolute program path on Windows or POSIX; on POSIX a
+        # Windows-drive path keeps PureWindowsPath.is_absolute() True while resolving
+        # inside the temp home when chdir'd there.
+        if sys.platform == "win32":
+            python_dir = self.home / "Python"
+            python_dir.mkdir()
+            for name in ("python.exe", "pythonw.exe"):
+                (python_dir / name).write_bytes(b"")
+            self.python = str(python_dir / "python.exe")
+        else:
+            self.python = "C:\\fake\\Python\\python.exe"
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -408,7 +425,7 @@ class WindowsLifecycleTest(unittest.TestCase):
                 "USERDOMAIN": "<domain>",
                 "USERNAME": "<user>",
             },
-            python=str(self.python),
+            python=self.python,
         )
         with contextlib.chdir(self.home):
             code = main(["--mode", mode], seams=seams)
@@ -418,15 +435,16 @@ class WindowsLifecycleTest(unittest.TestCase):
         # Off Windows the backend reads the interpreter's path as a Windows one, which
         # names a single relative file in the working directory; this places that file
         # in the temp home the test runs from. On Windows it is the file made above.
-        with contextlib.chdir(self.home):
-            Path(str(PureWindowsPath(self.python).with_name("pythonw.exe"))).touch()
-        state_dir = self.local / "usage_window_primer"
+        if sys.platform != "win32":
+            with contextlib.chdir(self.home):
+                Path(str(PureWindowsPath(self.python).with_name("pythonw.exe"))).touch()
+        cached_xml = self.local / "LocalAgents" / "local.usage-window-primer.xml"
         code, out, err = self._main(
             "install",
             {(_SCHTASKS, "/Create"): [_OK], (_SCHTASKS, "/Query"): [_QUERY_ROW]},
         )
         self.assertEqual(code, EXIT_OK, err)
-        self.assertTrue((state_dir / "task.xml").is_file())
+        self.assertTrue(cached_xml.is_file())
         self.assertIn("Installed the Task Scheduler task", out)
         code, out, err = self._main("status", {(_SCHTASKS, "/Query"): [_QUERY_ROW]})
         self.assertEqual(code, EXIT_OK, err)
@@ -438,6 +456,7 @@ class WindowsLifecycleTest(unittest.TestCase):
             {(_SCHTASKS, "/Delete"): [_OK], (_SCHTASKS, "/Query"): [_QUERY_GONE]},
         )
         self.assertEqual(code, EXIT_OK, err)
+        self.assertFalse(cached_xml.exists())
         self.assertIn("Uninstalled the Task Scheduler task", out)
 
 

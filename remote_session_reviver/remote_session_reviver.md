@@ -104,11 +104,17 @@ and others are stopped again.
 
 ## Install
 
-1. Make the task's folder, so the folder picker in step 2 can select it:
+1. Preview and install the task folder and `SKILL.md` in one step (no manual creation of
+   hidden `~/.claude` folders or Finder dragging needed):
 
    ```bash
-   mkdir -p "$HOME/.claude/scheduled-tasks/remote-session-reviver"
+   python remote_session_reviver/remote_session_reviver.py --mode install-skill
+   python remote_session_reviver/remote_session_reviver.py --mode install-skill --apply
    ```
+
+   `--mode install-skill` runs a dry-run preview by default and refuses symlinks in the
+   target path or destination file. Passing `--apply` creates
+   `~/.claude/scheduled-tasks/remote-session-reviver` and atomically writes `SKILL.md`.
 
 2. In the desktop app, create a scheduled task named `remote-session-reviver` (the prompt finds its
    own runs by that ID), on the cron schedule
@@ -119,10 +125,8 @@ and others are stopped again.
    - **Model: Haiku.** The work is mechanical, and each run's result is checked by the next
      run's report, so a larger model buys nothing.
    - **Folder: the task's own folder,** `~/.claude/scheduled-tasks/remote-session-reviver`, not a
-     repository: a run reads no repository files and writes only its heartbeat, and a repository's instruction files would be re-read on
-     every one of its model calls. The folder picker hides `~/.claude`; open that folder in
-     Finder (**Go → Go to Folder…**) and drag its title-bar icon onto the picker.
-3. Replace its prompt with this folder's `SKILL.md` (*Sync*).
+     repository: a run reads no repository files and writes only its heartbeat, and a repository's
+     instruction files would be re-read on every one of its model calls.
 
 The schedule, permission mode, model, and folder live in the app, not in `SKILL.md`.
 
@@ -132,20 +136,29 @@ is the run's own starting context, re-read on each call.
 
 ## Sync
 
-The app reads the installed file fresh on every run, so installing a change is one copy, run
-from the folder that holds this file:
+The app reads the installed file fresh on every run, so installing a change or checking
+whether the installed copy matches is one command:
 
 ```bash
-cp SKILL.md "$HOME/.claude/scheduled-tasks/remote-session-reviver/SKILL.md"
+python remote_session_reviver/remote_session_reviver.py --mode install-skill --apply
+python remote_session_reviver/remote_session_reviver.py --mode check-skill
 ```
 
-Edit this folder's copy, then copy it over. Never edit the installed copy directly. Saving the
-task from the app's Edit form rewrites the installed copy without its final newline, so copy
-again after any such save. To check that they match:
+Edit this folder's `SKILL.md`, then re-run `--mode install-skill --apply`. Never edit the
+installed copy directly. Saving the task from the app's Edit form rewrites the installed copy
+without its final newline, so run `--mode install-skill --apply` again after any such save.
 
-```bash
-diff SKILL.md "$HOME/.claude/scheduled-tasks/remote-session-reviver/SKILL.md"
-```
+## CLI options
+
+| Option | Default | Modes | Meaning |
+| --- | --- | --- | --- |
+| `--mode` | required | all | `install-skill` (preview or install `SKILL.md`) or `check-skill` (verify installed copy matches source) |
+| `--apply` | `False` | install-skill | Create the target folder and write `SKILL.md` atomically; omitted runs a dry-run preview |
+| `--target-dir` | `$HOME/.claude/scheduled-tasks/remote-session-reviver` | all | Scheduled-task directory that receives `SKILL.md` |
+| `--source` | sibling `SKILL.md` beside `remote_session_reviver.py` | all | Source `SKILL.md` file to install or compare against |
+
+Exit codes: `0` success or up to date; `1` installed `SKILL.md` is missing or out of date
+(`--mode check-skill`); `2` bad arguments, symlink refusal, or unreadable source/destination.
 
 ## Heartbeat
 

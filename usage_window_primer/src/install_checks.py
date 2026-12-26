@@ -12,7 +12,6 @@ through cmd.exe, where the ping's argument quoting does not hold.
 
 from __future__ import annotations
 
-import math
 import os
 import shutil
 import sys
@@ -88,12 +87,13 @@ def validate_weekly_floor(value: float) -> float:
     """Validate a weekly-guard floor fraction in ``[0.0, 1.0)``; reject NaN/inf/bool."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"--weekly-floor must be a number, got {value!r}")
-    numeric = float(value)
-    if not math.isfinite(numeric) or not (0.0 <= numeric < 1.0):
+    # Compared before converting: float() raises on an integer too large for it, and NaN
+    # fails every comparison.
+    if not 0.0 <= value < 1.0:
         raise ValueError(
             f"--weekly-floor must be a finite number in [0.0, 1.0), got {value!r}"
         )
-    return numeric
+    return float(value)
 
 
 def store_alias_problem(
@@ -112,8 +112,8 @@ def store_alias_problem(
         return None
     return (
         f"{path} is a 0-byte Microsoft Store app alias, which a scheduled task cannot "
-        f"launch; put the folder holding the real {executable} executable first "
-        "on PATH and run install again"
+        f"launch; choose the real {executable} executable in Primer Settings "
+        "(Choose…) or put its folder first on PATH and choose Install"
     )
 
 
@@ -131,8 +131,8 @@ def batch_shim_problem(
         return None
     return (
         f"{path} is a batch shim, which runs through cmd.exe and leaves the ping's "
-        f"arguments unprotected; put the folder holding {executable}.exe first "
-        "on PATH and run install again"
+        f"arguments unprotected; choose {executable}.exe in Primer Settings "
+        "(Choose…) or put its folder first on PATH and choose Install"
     )
 
 
@@ -150,7 +150,10 @@ def locate_cli(
         search_path = env.get("PATH", "") if env is not None else None
         found = shutil.which(name, path=search_path)
     if found is None:
-        raise ValueError(f"{name} is not on PATH; run install from a shell where it is")
+        raise ValueError(
+            f"{name} is not on PATH; choose it in Primer Settings (Choose…) or "
+            "choose Install with its folder on PATH"
+        )
     # Absolute, because a relative PATH entry makes `which` answer relative and the
     # scheduler runs the tick from another working directory. Not resolve(): the launcher
     # is typically a symlink into a versioned directory that auto-update replaces, so a

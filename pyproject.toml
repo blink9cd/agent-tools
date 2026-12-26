@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-tools"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local tools for Claude and Antigravity: multi-agent usage window primer, macOS menu-bar tray, and desktop Remote Control session reviver"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -74,8 +74,13 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/status_page_kit",
   "$MYPY_CONFIG_FILE_DIR/status_page_kit/src",
   "$MYPY_CONFIG_FILE_DIR/atomic_write",
+  "$MYPY_CONFIG_FILE_DIR/desktop_notify",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
+  "$MYPY_CONFIG_FILE_DIR/schtasks_agent",
+  "$MYPY_CONFIG_FILE_DIR/schtasks_agent/src",
+  "$MYPY_CONFIG_FILE_DIR/agent_scheduler",
+  "$MYPY_CONFIG_FILE_DIR/agent_scheduler/src",
   "$MYPY_CONFIG_FILE_DIR/signed_app",
   "$MYPY_CONFIG_FILE_DIR/signed_app/src",
   "$MYPY_CONFIG_FILE_DIR/signed_app/tests",
@@ -88,6 +93,7 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/tool_subdirs",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/status_report",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
   "$MYPY_CONFIG_FILE_DIR/usage_window_primer_menubar",
   "$MYPY_CONFIG_FILE_DIR/usage_window_primer_menubar/src",
@@ -140,9 +146,9 @@ exclude_also = [
 # USAGE_WINDOW_PRIMER_LIVE_TASK each opt in to one live test suite (live Antigravity CLI,
 # a real Claude ping, a real notification, a real Windows scheduled task);
 # USAGE_WINDOW_PRIMER_OFFLINE skips the test classes that run the real osascript or
-# launchctl. LOCALAPPDATA, SYSTEMROOT, USERDOMAIN, and USERNAME are no test switches: the
-# Windows backend reads them, every test injects its own environment, and they are listed
-# because that test holds every read by name to this list.
+# launchctl. LOCALAPPDATA is no test switch: the Windows default state directory reads
+# it, every test injects its own environment, and it is listed because that test holds
+# every read by name to this list.
 # usage_window_primer/tests/test_usage_window_primer_env_declared.py fails when this list
 # and the usage window primer's environment reads, by literal or module-level constant,
 # differ.
@@ -153,8 +159,5 @@ env = [
   "USAGE_WINDOW_PRIMER_LIVE_TASK",
   "USAGE_WINDOW_PRIMER_OFFLINE",
   "LOCALAPPDATA",
-  "SYSTEMROOT",
-  "USERDOMAIN",
-  "USERNAME",
 ]
 tools = ["agy", "claude", "launchctl", "osacompile", "osascript"]

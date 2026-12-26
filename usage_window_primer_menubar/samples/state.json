@@ -3,11 +3,36 @@
   "targets": {
     "agy_3p": {
       "consecutive_failures": 0,
+      "failing_since": null,
       "five_hour_remaining": null,
       "last_attempt_at": null,
       "last_outcome": null,
       "last_ping_at": null,
       "signed_out_since": null,
+      "slow_counted_from": null,
+      "slow_since": null,
+      "usage": {
+        "checked_at": "2026-01-15T14:00:00Z",
+        "display_name": "Antigravity Claude",
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "remaining": 0.5,
+            "resets_at": "2026-01-15T16:00:00Z"
+          },
+          {
+            "kind": "weekly",
+            "label": "Weekly",
+            "remaining": 0.75,
+            "resets_at": "2026-01-18T00:00:00Z"
+          }
+        ],
+        "read_at": "2026-01-15T13:30:00Z",
+        "slow_counted_from": null,
+        "slow_since": "2026-01-15T13:45:00Z",
+        "status": "timed_out"
+      },
       "weekly_remaining": null,
       "weekly_resets_at": null,
       "window_end_source": null,
@@ -15,11 +40,36 @@
     },
     "agy_gemini": {
       "consecutive_failures": 0,
+      "failing_since": null,
       "five_hour_remaining": 0.96,
       "last_attempt_at": "2026-01-15T14:00:00Z",
       "last_outcome": "ok",
       "last_ping_at": "2026-01-15T14:00:00Z",
       "signed_out_since": null,
+      "slow_counted_from": null,
+      "slow_since": null,
+      "usage": {
+        "checked_at": "2026-01-15T14:00:00Z",
+        "display_name": "Gemini",
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "remaining": 0.96,
+            "resets_at": "2026-01-15T19:00:00Z"
+          },
+          {
+            "kind": "weekly",
+            "label": "Weekly",
+            "remaining": 0.88,
+            "resets_at": "2026-01-20T00:00:00Z"
+          }
+        ],
+        "read_at": "2026-01-15T14:00:00Z",
+        "slow_counted_from": null,
+        "slow_since": null,
+        "status": "ok"
+      },
       "weekly_remaining": 0.88,
       "weekly_resets_at": "2026-01-20T00:00:00Z",
       "window_end_source": "server",
@@ -27,11 +77,23 @@
     },
     "claude": {
       "consecutive_failures": 0,
+      "failing_since": null,
       "five_hour_remaining": null,
       "last_attempt_at": "2026-01-15T14:00:00Z",
       "last_outcome": "ok",
       "last_ping_at": "2026-01-15T14:00:00Z",
       "signed_out_since": null,
+      "slow_counted_from": null,
+      "slow_since": null,
+      "usage": {
+        "checked_at": "2026-01-15T14:00:00Z",
+        "display_name": null,
+        "limits": [],
+        "read_at": null,
+        "slow_counted_from": null,
+        "slow_since": null,
+        "status": "signed_out"
+      },
       "weekly_remaining": null,
       "weekly_resets_at": null,
       "window_end_source": "server",

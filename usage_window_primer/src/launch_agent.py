@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import re
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -36,6 +37,7 @@ from pathlib import Path
 from types import ModuleType
 
 import uwp_launcher
+from atomic_io import ReadRefused, read_bytes_nofollow
 from process_run import Runner
 
 # AgentError is the error every backend shares.
@@ -47,6 +49,7 @@ from scheduler import (
     LauncherProgram,
     validate_poll_minutes,
 )
+from stable_program import stable_program
 from state_store import write_bytes_atomic
 
 # The key launchd looks the job up by: a literal name only because launchd requires one,
@@ -93,40 +96,46 @@ def calendar_minutes(poll_minutes: int) -> list[int]:
     return list(range(0, MINUTES_PER_HOUR, poll_minutes))
 
 
+# Apple CFBundleIdentifier syntax: ASCII alphanumerics, dots, hyphens, underscores,
+# starting with an alphanumeric (never a leading '-' or control/whitespace character).
+_BUNDLE_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+
 def read_tray_bundle_ids(layout: Path | None) -> tuple[str, ...]:
     """The tray app's bundle id from its *layout* file, as the plist's app list.
 
     None reads nothing and an absent file names no app (the tray is not shipped
     everywhere), so both give ``()``. A file that is present but unreadable, oversized,
-    not JSON, or without a non-empty string ``bundle_id`` raises AgentError, rather than
-    silently installing an agent Login Items files under the signer's name.
+    not JSON, or without a valid ``bundle_id`` raises AgentError, rather than silently
+    installing an agent Login Items files under the signer's name.
     """
     if layout is None:
         return ()
     try:
-        with layout.open("rb") as handle:
-            raw = handle.read(TRAY_LAYOUT_MAX_BYTES + 1)
+        raw = read_bytes_nofollow(layout, max_bytes=TRAY_LAYOUT_MAX_BYTES).data
     except FileNotFoundError:
         return ()
+    except ReadRefused as exc:
+        if "is over " in str(exc):
+            raise AgentError(
+                f"the tray layout {layout} is larger than {TRAY_LAYOUT_MAX_BYTES} bytes"
+            ) from exc
+        raise AgentError(f"could not read the tray layout {layout}: {exc}") from exc
     except OSError as exc:
         raise AgentError(f"could not read the tray layout {layout}: {exc}") from exc
-    if len(raw) > TRAY_LAYOUT_MAX_BYTES:
-        raise AgentError(
-            f"the tray layout {layout} is larger than {TRAY_LAYOUT_MAX_BYTES} bytes"
-        )
     return (_bundle_id_from(raw, layout),)
 
 
 def _bundle_id_from(raw: bytes, layout: Path) -> str:
-    """The non-empty string ``bundle_id`` in *raw*; AgentError naming *layout* if none."""
+    """The valid ``bundle_id`` in *raw*; AgentError naming *layout* if none."""
     try:
         parsed: object = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError both
+    except (ValueError, RecursionError) as exc:
         raise AgentError(f"the tray layout {layout} is not JSON: {exc}") from exc
     bundle_id = parsed.get(TRAY_BUNDLE_ID_KEY) if isinstance(parsed, dict) else None
-    if not isinstance(bundle_id, str) or not bundle_id:
+    if not isinstance(bundle_id, str) or not _BUNDLE_ID_RE.fullmatch(bundle_id):
         raise AgentError(
-            f"the tray layout {layout} has no non-empty string {TRAY_BUNDLE_ID_KEY!r}"
+            f"the tray layout {layout} has no valid string {TRAY_BUNDLE_ID_KEY!r}"
         )
     return bundle_id
 
@@ -195,9 +204,10 @@ def build_plist(
     *apps* names the app the agent belongs to, written as ``AssociatedBundleIdentifiers``;
     empty writes no such key. Login Items honors it only when the program is signed by
     the app's team, so through the launcher, never for a bare interpreter. *program* is
-    the launcher form `launcher_program` chose; None writes the direct form.
+    the launcher form `launcher_program` chose; None writes the direct form, whose two
+    paths `stable_program` spells so a Homebrew upgrade keeps them.
     """
-    direct = [python, script, *tick_arguments(state_dir)]
+    direct = [*stable_program(python, script), *tick_arguments(state_dir)]
     job: dict[str, object] = {
         "Label": LAUNCHD_LABEL,
         "ProgramArguments": direct if program is None else list(program),
@@ -301,6 +311,13 @@ def install_agent(
     # bootout first so a reinstall replaces cleanly, and wait for the old instance to
     # finish tearing down: bootstrap over a still-loaded job fails intermittently.
     _bootout_confirmed(run, domain, sleep=sleep)
+    # Re-enable before bootstrap in case the user previously disabled the agent in the tray.
+    enable_code, enable_out, enable_err = _launchctl(
+        run, "enable", f"{domain}/{LAUNCHD_LABEL}"
+    )
+    if enable_code != 0:
+        reason = enable_err.strip() or enable_out.strip()
+        raise AgentError(f"launchctl enable failed (exit {enable_code}): {reason}")
     code, out, err = _launchctl(run, "bootstrap", domain, str(plist_file))
     if code != 0:
         reason = err.strip() or out.strip()

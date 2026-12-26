@@ -5,6 +5,9 @@ unattended. A 5-hour window opens on the first message after the previous window
 this tool primes each enabled target (`claude`, `agy_gemini`, `agy_3p`) whenever its
 recorded window has ended, so the next window is already open when you return.
 
+It also reads how much of each subscription is left, for the targets you choose, whether or
+not they are primed: see *Seeing usage*.
+
 ## How it runs automatically
 
 `--mode install` writes a launchd user agent into `~/Library/LaunchAgents` and loads
@@ -16,8 +19,8 @@ item:
   missed calendar firings into one;
 - once at login, after a power-off (`RunAtLoad`).
 
-A tick that finds the window still open exits in milliseconds without contacting
-anything. Nothing runs while the Mac is asleep or powered off; the catch-up ping goes out
+A tick that finds the Claude window still open and no usage read due exits in milliseconds
+without contacting anything. Nothing runs while the Mac is asleep or powered off; the catch-up ping goes out
 on wake or login instead.
 
 Install waits for any previous copy of the agent to unload before loading the new one,
@@ -81,7 +84,9 @@ for `agy_gemini` / `agy_3p`) is on `PATH`, from a copy of this project that will
 where it is. Install records the absolute paths of the Python interpreter that ran it
 (Python 3.12 or newer is required), this script, and each enabled target's CLI (`claude`
 and/or `agy`). If any of them moves (a checkout or worktree that is later removed, an
-interpreter replaced by an upgrade), re-run install. Every command here runs from this
+interpreter replaced by an upgrade), re-run install. Run from a Homebrew formula, install
+records the interpreter and this script through the formula's `opt` link, so upgrading the
+formula moves neither. Every command here runs from this
 project's root directory, the folder holding `usage_window_primer/`, and `python` means
 that interpreter, Python 3.12 or newer.
 
@@ -111,34 +116,117 @@ and stop it:
 
 ```bash
 python usage_window_primer/usage_window_primer.py --mode status
+python usage_window_primer/usage_window_primer.py --mode doctor
 python usage_window_primer/usage_window_primer.py --mode set-target --target agy_gemini --state on
+python usage_window_primer/usage_window_primer.py --mode set-target --target claude --state off --show-usage on
+python usage_window_primer/usage_window_primer.py --mode set-config --poll-minutes 10
+python usage_window_primer/usage_window_primer.py --mode apply-schedule
 python usage_window_primer/usage_window_primer.py --mode render-status
 python usage_window_primer/usage_window_primer.py --mode uninstall
 ```
 
-`--mode set-target` atomically updates `config.json` for `--target` (`claude`,
-`agy_gemini`, or `agy_3p`) with `--state on|off` (and optional `--model` /
-`--weekly-floor`) and regenerates `status.html` without invoking `launchctl` or
-`schtasks`. Turning a target `on` validates that its CLI (`claude` or `agy`) is on
-`PATH` and usable.
+`--mode doctor` runs preflight checks on the Python runtime, state directory permissions,
+`config.json`, `state.json`, scheduler registration, and the recorded CLI binary of every
+target that is pinged or whose usage is shown. Its configuration line lists the two groups
+apart (`pings: …; usage: …`), and it warns when both are empty. Pass `--format table` (default) for aligned text or `--format json` for structured
+output consumed by the menu-bar app. It exits `0` when all checks pass, `1` when any check
+warns or fails, and `2` on invalid arguments.
+
+`--mode set-config` acquires `tick.lock` (exiting `3` while a tick is running), validates and atomically updates `config.json` (and regenerates
+`status.html`) without reloading the scheduler. Pass individual named options
+(`--poll-minutes`, `--start` with `clear` to remove it, `--prompt`, or `--target` with
+`--state`, `--show-usage`, `--model`, `--prompt`, or `--weekly-floor`), or pass `--config-json` with a single
+JSON object for multi-field edits from the in-app Settings editor, where a target's fields
+are `enabled` (send pings), `show_usage`, `model`, `prompt`, and `weekly_floor`. Changing `--poll-minutes`
+updates `config.json` immediately; run `--mode apply-schedule` (or re-run `--mode install`)
+to apply the new interval to the OS scheduler.
+
+`--mode apply-schedule` acquires `tick.lock` (exiting `3` while a tick is running) and
+re-applies the OS scheduler job using `config.json`'s `poll_minutes` without resetting
+per-target settings, then regenerates `status.html`.
+
+`--mode set-target` acquires `tick.lock` (exiting `3` while a tick is running) and atomically updates `config.json` for `--target` (`claude`,
+`agy_gemini`, or `agy_3p`) with `--state on|off` (send pings), `--show-usage on|off`, or
+both (and optional `--model` / `--weekly-floor`), and regenerates `status.html` without
+invoking `launchctl` or `schtasks`. Each option changes only its own setting. Turning
+either `on` validates that the target's CLI (`claude` or `agy`) is on `PATH` and usable,
+and records its path.
 
 `--mode render-status` writes a read-only, script-free HTML summary to
 `<state-dir>/status.html` (mode `0600`, replaced atomically) showing every target's
-5-hour window, weekly quota (for Antigravity targets), recent ping log, and active
-configuration, then prints the written path. `--mode install`, `--mode set-target`, and
-`--mode tick` (when state changes) also regenerate `status.html`. It exits `0` on success
-(including when `config.json` is absent) and `2` when `config.json` or `state.json` is
-unreadable or corrupt.
+5-hour window, the usage left, recent ping log, and active configuration, then prints the
+written path. Pass `--agent-enabled on|off` to override whether the scheduler agent is
+shown as on or off. `--mode install`, `--mode apply-schedule`, `--mode set-target`,
+`--mode set-config`, and `--mode tick` (when state changes) also regenerate `status.html`. It
+exits `0` on success (including when `config.json` is absent) and `2` when `config.json` or
+`state.json` is unreadable or corrupt.
 
 `--mode status` prints the global settings (`state dir`, `start`, `poll interval`, and
-scheduler state) followed by one section per target (`[Claude CLI]`, `[Gemini 5h]`,
-`[3P 5h]`). Disabled targets print `status disabled`; enabled targets print
-`last attempt`, `last success`, `window ends`, `next ping due`, optional `5h remaining` /
-`weekly remaining`, `consecutive failures`, and `health` (`ok`,
-`failing (<n> pings in a row)`, `paused (signed out since <when>)`, or
-`guarded (weekly floor reached)`). It exits 1 if and only if any **enabled** target has a
-failure streak (`>= 12`) or signed-out pause, and 0 otherwise, whatever the agent's state
-or any disabled target's prior history.
+scheduler state) followed by one section per target, headed by its name (*Seeing usage*
+says where the name comes from). A target with neither setting on prints `status disabled`.
+A pinged target prints `last attempt`, `last success`, `window ends`, `next ping due`,
+`consecutive failures`, and `health` (`ok`, `failing (<n> pings in a row)`,
+`slow (no answer since <when>)`,
+`paused (signed out since <when>)`, or `guarded (weekly floor reached)`, which can carry the
+`slow` text after it), with
+`5h remaining` / `weekly remaining` as the last ping saw them when its usage is not shown. A
+target whose usage is shown prints its usage rows, after `pings off` when it is not pinged.
+It exits 1 if and only if any **pinged** target has a failure streak (`>= 12`) or signed-out
+pause, and 0 otherwise, whatever the agent's state, any usage read's result, or the prior
+history of a target no longer pinged.
+
+## Seeing usage
+
+Each target has two independent settings in `config.json`: `enabled` sends its pings, and
+`show_usage` reads and shows how much of its subscription is left. Any combination works. A
+usage read calls no model, spends nothing, and opens no window. A `config.json` written
+before the settings were separate has no `show_usage`, which reads as the same value as
+`enabled`; the next save writes it out. `--mode install` turns both on for each `--enable`
+target and both off for the rest, so turn usage back on with `set-target` after a reinstall
+for a target you do not prime.
+
+A tick reads usage as follows, whatever `--start` says, since that only holds pings back:
+
+- **Antigravity:** the tick's one shared `agy usage --json` read, made when either target is
+  pinged or shown, fills every shown one.
+- **Claude:** `claude -p /usage`, with the ping's isolating flags and cleaned environment, an
+  empty stdin, and a 120-second timeout. It takes 4 to 8 seconds, so it runs once the last
+  attempt, good or failed, is 15 minutes old (less a minute for scheduler jitter). While
+  signed out it runs every tick, so signing back in shows on the next one. It comes last, after
+  the tick's pings are recorded, so a tick stopped during it loses no ping.
+
+**The Claude read is an observed interface, not a documented one.** It was measured on CLI
+2.1.326, whose stream-json output carries `usage_report.rate_limits.limits` on its
+`assistant` line. A CLI update may change or drop it. Every field is therefore untrusted: an
+unknown or malformed limit is skipped, and a read that finds none is recorded as failed. When
+signed out the command still exits 0, only without limits, so a read that finds none then runs
+`claude auth status`: `loggedIn: false` is recorded as signed out, a timeout as timed out, and
+anything else as failed. A read that itself times out asks nothing more.
+
+A read touches only the target's `usage` object in `state.json`: `status` (`ok`,
+`signed_out`, `failed`, or `timed_out`), `checked_at`, `read_at`, `display_name`, `slow_since`
+(the first of the current run of reads that timed out, else null), and up to eight `limits`
+(`five_hour`, `weekly`, then `weekly_scoped` ones such as `Weekly Fable`), each with the
+fraction `remaining` and its `resets_at`. An unsuccessful read changes only `status`,
+`checked_at`, and `slow_since`, and one that times out leaves a `failed` or `signed_out` status
+in place, since it did not learn whether that is over. A status this version does not know, as a
+later one might write, reads as `failed`. A read never changes a ping field, causes a ping, shows a notification, writes to
+the log, or changes an exit code.
+
+| Last read | `--mode status` and `status.html` show |
+| --- | --- |
+| `ok` | One row per limit: `65% left (resets <when>)`, without the reset when it is unknown or past |
+| `ok`, no 5-hour limit | The same, with `5-hour` as `not reported`: some plans have none, and it says nothing about whether a window is open |
+| `signed_out` | `signed out`, and none of the old numbers |
+| `failed` | The old rows and `last read <when> (the newest read failed)`, or `couldn't read usage` when there are none |
+| `timed_out` | The old rows and `last read <when>`, or `slow to answer` when there are none; once that is an hour old, `(slow to answer)` or `since <when>` is added |
+| none yet | `waiting for first reading` |
+
+Targets are named `Claude`, `Gemini`, and, for `agy_3p`, after the models Antigravity lists
+for that quota: `Antigravity Claude` when it lists only Claude models, `Antigravity Claude +
+GPT` once a GPT one joins them. Until a usage read has found the list, or when it is
+unreadable, the name is `Antigravity other models`. Status, `status.html`, doctor, and
+notifications use the name; options, the log, and the JSON files keep the target ID.
 
 ## The state directory
 
@@ -175,24 +263,132 @@ launchd's minimal `PATH`.
 
 ## When it keeps failing
 
-A failed ping is retried on the next tick, and a short run of failures shows nothing.
-When 12 pings in a row have failed for a target (an hour of ticks at the default 5-minute
-poll while the Mac is awake), the tick shows a macOS notification titled
-`<Target> usage window primer is failing` (where `<Target>` is `Claude CLI`, `Gemini 5h`,
-or `3P 5h`), with the count and the latest failure's detail. It shows once per streak, not
+A failed ping is retried on the next tick, and a short run of failures sends no notification.
+When no ping has got through for a target in 12 tries in a row (an hour of ticks at the default 5-minute
+poll while the machine is awake), the tick shows a desktop notification titled
+`<Target> usage window primer is failing` (where `<Target>` is the target's name, such as
+`Claude`; see *Seeing usage*), with the count and the latest try's detail. It shows once per streak, not
 once per tick. The first ping to get through after that shows a second one,
-`<Target> usage window primer recovered`, naming how many failures it ended.
+`<Target> usage window primer recovered`, naming how many tries it ended. When an open window
+ends the streak instead (below), the notification says that, and claims no ping.
 
-The notifications are sent through `osascript`, so System Settings > Notifications lists
-them under **Script Editor**: allow them there, and choose their style. If `osascript`
-cannot run or reports an error, the tick writes a
-`WARNING: could not show the alert notification: …` line to `launchd.err.log` in the
-state directory; its exit code, `state.json`, and its `usage_window_primer.log` line are the same as
-if the notification had shown.
+Notifications are sent through `desktop_notify`: on macOS via `osascript` (System
+Settings > Notifications lists them under **Script Editor**: allow them there, and choose
+their style), and on Windows via Windows PowerShell 5.1 toast notifications (listed under
+**Windows PowerShell**). If the notifier cannot run or reports an error, the tick writes a
+`WARNING: could not show the alert notification: …` line to `launchd.err.log` (or
+`task.err.log` on Windows) in the state directory; its exit code, `state.json`, and its
+`usage_window_primer.log` line are the same as if the notification had shown.
 
 While a streak lasts, `--mode status` prints `health failing (<n> pings in a row)` and
 exits 1, whether or not anyone saw the notification. `usage_window_primer.log` says why each ping
-failed. Fix the cause, and the next ping that gets through ends the streak.
+failed. Fix the cause, and the next ping that gets through ends the streak. So does a tick that
+finds the window already open, since no ping is due until it ends, and a read that finds the
+weekly quota at its floor, which sends no notification.
+
+## When it is only slow
+
+A command stopped at its time limit says the machine was busy, not that anything broke. So a
+ping or read that times out keeps the last answer. After a good one, or none, it is recorded as
+`timed_out`, apart from `failed`, and stays quiet: `health` reads `ok`, `status.html` stays in
+its ordinary colors, and the tick exits 0. It asks for a look in two cases:
+
+- **An hour without an answer.** The target's `slow_since` in `state.json` holds the first
+  timeout of the current run, and any other result clears it. Once it is an hour old, `health`
+  reads `slow (no answer since <when>)`, `status.html` marks the target `Slow`, and a tick
+  whose ping times out exits 1. `status.html` marks a target paused at the weekly floor
+  `Guarded, slow` instead. A `slow_since` more than 5 minutes ahead of the clock, as after
+  the clock was moved back, counts as an hour old.
+- **12 pings in a row** that did not get through, slow or failed. Timeouts count toward the
+  streak in *When it keeps failing*, with its notification and its exit code.
+
+After any other answer (`failed`, `signed_out`, `limited`, or `weekly_guarded`), a timeout
+leaves `last_outcome` as it was, so one slow tick cannot hide a run of failures or a pause. It
+still sets `slow_since` and counts toward the 12. After `failed` the tick therefore exits 1.
+`limited` and `weekly_guarded` are quiet for the hour, as a good answer is, and a signed-out
+target stays paused. A check that finds a pause over ends it, with its count and its
+`slow_since`: a read that finds the weekly quota back above the floor, a good read of a
+signed-out Antigravity, or `claude auth status` reporting `loggedIn: true`. So a ping that is
+slow after it is `timed_out`, the first of a new run. If the reads during a weekly pause had
+been slow for 12 in a row, which sent the failing notification, that tick sends the recovered
+one, saying that the quota can be read again.
+
+**Sleep is not slowness.** A check that starts late, more than 30 minutes past its interval,
+follows a gap in checking, as after a night asleep. The hour is then counted from one interval
+before that check, kept as `slow_counted_from`, while every time shown stays the true one. The
+30 minutes are longer than the slowest tick can take, so a busy machine never looks asleep; a
+shorter sleep is counted as ordinary time. The interval is the poll interval, and 15 minutes at
+least for a Claude usage read.
+
+Between waking and that first check, `--mode status`, `--mode render-status`, and a skipped
+tick count from one interval before the machine last woke or started, which macOS records. That
+is a gap only when it woke that long after the last check. So a schedule that stopped while the
+machine was awake still reads as slow after the hour if its last check was slow, and one that
+never runs again after waking does so within an hour of the wake. One that stopped after a good
+answer shows no slowness; the `scheduler` row and `last attempt` are what tell. On Windows the
+wake time is not known, so a slow answer from before a sleep reads as overdue until the first
+tick.
+
+A timeout is known by the exit code 124 that this tool's own runner returns when it stops a
+command, never by the words in a message. A sign-out or a usage limit the CLI reported before
+it was stopped still counts as that. Usage reads and sign-in checks have the ping's own
+120-second limit.
+
+Beside the count, `failing_since` holds when the current run of `failed` pings began. A timeout
+during the run keeps it, and any other answer clears it, so two runs never share one. The
+menu-bar tray tells a new run from one already acknowledged by it.
+
+## When state.json cannot be read
+
+Every mode that needs `state.json` refuses, with exit 2, one that is damaged, and leaves it as it
+is, so ticks go on refusing until it is moved. `--mode set-state-aside` moves it, and the
+menu-bar tray's `Move Aside` runs the same mode:
+
+```bash
+python usage_window_primer/usage_window_primer.py --mode set-state-aside
+```
+
+It renames the file to `state.unreadable-<UTC time>.json` in the same directory, with a number
+added if that name is taken, and deletes nothing. The next tick starts from an empty state. A
+`state.json` that reads well, or none at all, is left alone, with exit 0. It takes the tick lock
+first, so while a tick is running it moves nothing and exits 3.
+
+## When config.json cannot be read, or is missing
+
+Every mode that needs `config.json` refuses, with exit 2, one that is damaged or not there, so
+nothing is pinged. `--mode reset-config` clears that, and the menu-bar tray's `Reset Settings`
+runs it after asking:
+
+```bash
+python usage_window_primer/usage_window_primer.py --mode reset-config
+```
+
+It writes the defaults: every target's pings and usage off, no start time, and the default
+models, prompt, and weekly floor. So a reset can never start sending: turn on what you want
+again. The scheduled job is left as it is, at the interval it was installed with. A damaged file
+is kept in the same directory as `config.unreadable-<UTC time>.json`, and nothing is deleted. It
+gets that name by a hard link and the defaults then replace it in one step, so a reset that is
+stopped, or that cannot write, leaves it in place. Where a link cannot be made, it is renamed
+instead, and put back when the defaults cannot be written. A `config.json` that reads well is
+left alone, with exit 0. The mode takes the tick lock first, as `--mode set-state-aside` does, so
+while a tick is running it changes nothing and exits 3.
+
+`tests/config_cases.json` lists configs that must read and configs that must be refused. The
+tray's suite reads the same table, so the two agree on which file is good.
+
+## One tick at a time
+
+A tick can take longer than the poll interval: when every command answers just inside its
+limit, about 19 minutes. The scheduler never starts a second copy of a running job, but the
+tray's Ping Now runs a tick of its own. Two at once would each load `state.json`, send the same
+ping, and write the whole file back, and the later write would erase what the other had
+recorded. So a tick holds `tick.lock` in the state directory while it runs, and a second one
+prints `Another tick is still running`, and contacts nothing. It exits with the verdict the
+recorded state implies, 1 after a failed ping or sign-in check and 0 after a good one, so a
+scheduler that shows only the last exit code goes on showing a failure. With `--report-skip`, which the tray's Ping
+Now passes, it exits 3 instead, so the tray can say that nothing was done. The operating system
+drops the lock when its holder ends, however it ends, so the file is never stale and needs no
+cleaning.
 
 ## When the Claude CLI is signed out
 
@@ -209,11 +405,15 @@ While `last_outcome` is `signed_out`, each tick due to ping runs `claude auth st
 
 - **`loggedIn: false`:** stays paused, updates `last_attempt_at` and `status.html`,
   writes nothing to `usage_window_primer.log`, and exits `0`.
-- **`loggedIn: true`:** immediately runs a normal ping; when that ping succeeds (or
-  reports `limited`), `signed_out_since` clears and one recovery notification (`<Target>
-  usage window primer resumed`) is shown. No reinstall is needed.
-- **Probe error or unreadable output:** stays paused, updates `last_attempt_at` and
-  `status.html`, logs one sanitized `signed_out` line with the probe error, and exits `1`.
+- **`loggedIn: true`:** ends the pause, clearing `signed_out_since`, `slow_since`, and the
+  tries counted during it, and immediately runs a normal ping. One recovery notification
+  (`<Target> usage window primer resumed`) is shown when that ping succeeds, reports
+  `limited`, or is only slow, which the notification then says. A ping that reports a
+  sign-out after all keeps the pause as it was. No reinstall is needed.
+- **Timeout:** stays paused, sets `slow_since`, counts one try, logs one `signed_out` line
+  saying so, and exits `0`.
+- **Probe error or unreadable output:** stays paused, counts one try without a `slow_since`,
+  updates `last_attempt_at` and `status.html`, logs one sanitized `signed_out` line with the probe error, and exits `1`.
 
 While paused, `--mode status` prints `health paused (signed out since <when>)` and exits
 `1`, and `status.html` highlights both the Overview and Ping Log tabs.
@@ -221,9 +421,9 @@ While paused, `--mode status` prints `health paused (signed out since <when>)` a
 ## On Windows
 
 On Windows, `--mode install` registers a Task Scheduler task instead of a launchd agent.
-Every command above works the same way; this section covers what differs. Until the live
-smoke test below has run on a Windows machine, this backend is proven only against a
-scripted `schtasks`.
+Every command above works the same way; this section covers what differs. The live smoke
+test below passed on Windows 11 Pro with Python 3.14 (2026-12-23), so Task Scheduler accepts,
+reports and removes the task; no real install, and so no real tick, has run there yet.
 
 **Prerequisites.** Python 3.12 or newer from python.org, which ships `pythonw.exe` beside
 `python.exe`. The Microsoft Store's Python is not supported. Each enabled target's CLI
@@ -246,7 +446,8 @@ elevation is needed:
 python usage_window_primer\usage_window_primer.py --mode install
 ```
 
-**What it registers.** One task, `\UsageWindowPrimer\Tick`, whose action runs
+**What it registers.** One task, `\LocalAgents\local.usage-window-primer`, delegated
+through `agent_scheduler` and `schtasks_agent`, whose action runs
 `pythonw.exe usage_window_primer.py --mode tick` against the state directory. Because the
 interpreter is `pythonw.exe`, a tick opens no console window, and every child it starts
 runs with `CREATE_NO_WINDOW`, so none of them does either. Install, status, and uninstall
@@ -254,8 +455,7 @@ run `schtasks` with the same flag, as `%SYSTEMROOT%\System32\schtasks.exe`, neve
 `PATH` lookup (`C:\Windows` stands in when `SYSTEMROOT` is unset). The task has two
 triggers:
 
-- a time trigger from the minute of install, repeating every `--poll-minutes`
-  indefinitely;
+- a time trigger repeating every `--poll-minutes` indefinitely;
 - a logon trigger for the user who installed it, the twin of launchd's `RunAtLoad`.
 
 It runs as `InteractiveToken` at least privilege, so it runs only while that user is
@@ -265,12 +465,11 @@ slept runs once it wakes. Install confirms the registration by reading the task 
 `schtasks /Query`.
 
 **The files.** The state directory defaults to `%LOCALAPPDATA%\usage_window_primer\`. It
-holds `config.json`, `state.json`, and `usage_window_primer.log` as on macOS, plus:
-
-- `task.out.log` and `task.err.log`, where a tick's own output lands, because
-  `pythonw.exe` gives it no console streams;
-- `task.xml`, the UTF-16 task definition install handed to `schtasks /Create`, kept as the
-  record of what was registered.
+holds `config.json`, `state.json`, and `usage_window_primer.log` as on macOS, plus
+`task.out.log` and `task.err.log`, where a tick's own output lands because `pythonw.exe`
+gives it no console streams. The UTF-16 task definition install handed to
+`schtasks /Create` is cached by `agent_scheduler` at
+`%LOCALAPPDATA%\LocalAgents\local.usage-window-primer.xml`.
 
 As on macOS, install writes `config.json` before it registers the task, so a refused
 install leaves the new `config.json` behind; re-running install is the remedy.
@@ -278,14 +477,16 @@ install leaves the new `config.json` behind; re-running install is the remedy.
 **Status and uninstall.** `--mode status` prints a `scheduler (Task Scheduler task)` row
 reading `registered (<status>)`, where the status is Task Scheduler's own (`Ready`,
 `Running`, `Disabled`, …), `not registered`, or `unknown (<error>)`. Its exit code
-follows the same rule as on macOS. `--mode uninstall` deletes the task and confirms it is
-gone; it keeps `task.xml` and the rest of the state directory.
+follows the same rule as on macOS. `--mode uninstall` deletes the task, confirms it is
+gone, and removes the cached XML under `%LOCALAPPDATA%\LocalAgents\`; it keeps the state
+directory.
 
-**Failure-streak alerts.** They are not shown on Windows yet. A tick that would have shown one
-writes a `WARNING: could not show the alert notification: …` line to `task.err.log`
-instead. The streak itself still counts, and `--mode status` still prints
-`health failing (<n> pings in a row)` and exits 1 while it lasts, so check `status` when
-the machine has been unattended.
+**Failure-streak alerts.** Sent as Windows toast notifications through `desktop_notify`
+(Windows PowerShell 5.1, shown under **Windows PowerShell**). If the notifier cannot run
+or reports an error, the tick writes a
+`WARNING: could not show the alert notification: …` line to `task.err.log` instead. The
+streak itself still counts, and `--mode status` still prints
+`health failing (<n> pings in a row)` and exits 1 while it lasts.
 
 **What leaves no trace.** Anything a tick prints before its log streams open, an
 argparse error included, is lost under `pythonw.exe`. The scheduled command line is
@@ -293,9 +494,10 @@ generated by install, so an argument error there means the install itself is sta
 re-run install. A tick that never started at all shows only in Task Scheduler's
 **Last Run Result** for the task.
 
-**The live smoke test.** It registers a probe task under its own `\UsageWindowPrimerProbe\`
-folder, never the real one, reads it back, removes it, and reads it back as gone. Its time
-trigger starts a day ahead, so the probe never runs a tick. Run it from PowerShell 5.1:
+**The live smoke test.** It registers a random probe task
+`\LocalAgents\local.usage-window-primer.probe-<hex>`, never the real one, reads it back,
+removes it, and reads it back as gone. Its time trigger starts a day ahead, so the probe
+never runs a tick. Run it from PowerShell 5.1:
 
 ```powershell
 $env:USAGE_WINDOW_PRIMER_LIVE_TASK = "1"
@@ -307,18 +509,24 @@ Remove-Item Env:USAGE_WINDOW_PRIMER_LIVE_TASK
 
 | Option | Default | Modes | Meaning |
 | --- | --- | --- | --- |
-| `--mode` | required | all | `install`, `uninstall`, `tick`, `status`, `render-status`, or `set-target` |
+| `--mode` | required | all | `install`, `uninstall`, `tick`, `status`, `render-status`, `set-target`, `doctor`, `set-config`, `apply-schedule`, `set-state-aside`, or `reset-config` |
 | `--state-dir` | `$HOME/.usage_window_primer`; on Windows `%LOCALAPPDATA%\usage_window_primer` when `LOCALAPPDATA` is set | all | Holds `config.json`, `state.json`, `usage_window_primer.log`, and `status.html` |
-| `--enable` | `claude` | install | Target to enable (`claude`, `agy_gemini`, `agy_3p`); repeatable |
-| `--target` | all enabled (tick); required once (set-target) | tick, set-target | Target ID (`claude`, `agy_gemini`, `agy_3p`); repeatable for `tick`, once for `set-target` |
-| `--state` | none | set-target | Required for `set-target`: `on` or `off` |
-| `--start` | none | install | No ping before this ISO 8601 moment; without an offset it is local time |
+| `--enable` | `claude` | install | Target to ping and show usage for (`claude`, `agy_gemini`, `agy_3p`); repeatable |
+| `--target` | all (tick); required once (set-target); optional once (set-config) | tick, set-target, set-config | Target ID (`claude`, `agy_gemini`, `agy_3p`); repeatable for `tick`, once for `set-target` or `set-config` |
+| `--state` | none | set-target, set-config | Send the target's pings: `on` or `off` (`set-target` needs this or `--show-usage`) |
+| `--show-usage` | none | set-target, set-config | Read and show the target's usage, pinged or not: `on` or `off` |
+| `--start` | none | install, set-config | No ping before this ISO 8601 moment; without an offset it is local time (`clear` removes it in `set-config`) |
 | `--last-run` | none | install | A moment a ping is known to have happened, not in the future; the window end becomes it plus 5 hours, source `manual`, until a real ping reports the true end |
-| `--model` | per-target default | install, set-target | Model override (`haiku` for `claude`, `gemini-4-hydrogen-low` for `agy_gemini`, `claude-sonnet-5-5-low` for `agy_3p`); on `--mode install`, applies to all `--enable` targets (use `--mode set-target` for per-target overrides); must not hold a control character |
-| `--prompt` | `Reply with the single word: ok` | install | Text the ping sends; must not be blank, start with `-`, hold a control character (a tab included), or be fewer than two words, since one word could name a CLI subcommand |
-| `--weekly-floor` | `0.0` (install); preserved (set-target) | install, set-target | Skip priming when weekly quota remaining is at or below this fraction in `[0.0, 1.0)` |
-| `--poll-minutes` | 5 | install | Minutes between ticks; must divide 60 |
+| `--model` | per-target default | install, set-target, set-config | Model override (`haiku` for `claude`, `gemini-4-hydrogen-low` for `agy_gemini`, `claude-sonnet-5-5-low` for `agy_3p`); on `--mode install`, applies to all `--enable` targets (use `--mode set-target` or `--mode set-config` for per-target overrides); must not hold a control character |
+| `--prompt` | `Reply with the single word: ok` | install, set-config | Text the ping sends; must not be blank, start with `-`, hold a control character (a tab included), or be fewer than two words, since one word could name a CLI subcommand |
+| `--weekly-floor` | `0.0` (install); preserved (set-target, set-config) | install, set-target, set-config | Skip priming when weekly quota remaining is at or below this fraction in `[0.0, 1.0)` |
+| `--poll-minutes` | 5 | install, set-config | Minutes between ticks; must divide 60 |
 | `--ping-output-file` | none | tick | Classify a recorded ping output instead of running `claude` (see `samples/`); refused (exit 2) without an explicit `--state-dir`, so it never writes the installed record |
+| `--report-skip` | off | tick | Exit 3 when another tick is running, instead of with the recorded verdict (see *One tick at a time*) |
+| `--format` | `table` | doctor | Output format for `--mode doctor`: `table` or `json` |
+| `--config-json` | none | set-config | JSON object of settings (`poll_minutes`, `start`, `targets`) to validate and apply atomically |
+| `--agent-enabled` | none | render-status | Override whether the scheduler agent is shown as `on` or `off` |
+| `--retry-usage` | off | tick | Bypass the 15-minute Claude usage read throttle after a `failed` or `timed_out` read |
 
 Re-running `--mode install` with different options replaces the recorded settings and
 reloads the agent.
@@ -358,8 +566,11 @@ remaining fraction is at or below `--weekly-floor`, the tick records `weekly_gua
 skips priming. Otherwise it sends one short headless prompt:
 
 ```bash
-agy --print "$PROMPT" --model "$MODEL" --disable-slash-commands --output-format json --print-timeout 110s
+agy --print "$PROMPT" --model "$MODEL" --disable-slash-commands --output-format json --print-timeout 150s
 ```
+
+The CLI's own limit is past the 120 seconds the tick allows, so a slow ping is stopped by the
+tick and recorded as slow. A shorter one would end first, with an error that reads as a failure.
 
 After `agy --print` succeeds, the tick runs a follow-up `agy usage --json` query to confirm
 the authoritative `reset_time` (falling back to `estimated` only if the follow-up read
@@ -374,12 +585,14 @@ prints them as `last attempt`. What else it records depends on the outcome:
 | --- | --- |
 | `ok` | The ping time as the last success, and the reported window end (source `server`), or ping time plus 5 hours when none was reported or the reported one was refused (source `estimated`) |
 | `limited` | The ping time as the last success, and the reported reset (source `server`), so the tick waits instead of retrying; a refused reset is estimated the same way |
-| `failed` | The failure count, but not the last success or the window end; the next tick retries. A ping fails when offline, on a timeout or an error exit, or with an error result or no result |
+| `failed` | The failure count, but not the last success or the window end; the next tick retries. A ping fails when offline, on an error exit, or with an error result or no result |
+| `timed_out` | The failure count, as `failed` does, and `slow_since`, the first timeout of the run; an earlier failure or pause stays the recorded outcome (see *When it is only slow*) |
 | `signed_out` | `signed_out_since`, resetting `consecutive_failures` to `0`, while keeping the last success and window end unchanged; later ticks probe `claude auth status` (or `agy usage --json`) instead of pinging until signed in again |
-| `weekly_guarded` | Records the observed 5h and weekly quota without pinging or incrementing `consecutive_failures` when `weekly_remaining <= weekly_floor` |
+| `weekly_guarded` | The observed 5h and weekly quota, without pinging, resetting `consecutive_failures` to `0`, when `weekly_remaining <= weekly_floor` |
 
 Skipping `agy --print` when a bucket's 5-hour window is already open (as described under
-*The ping* above) also resets `consecutive_failures` to `0`. Targets run continue-on-error
+*The ping* above) also resets `consecutive_failures` to `0`, and so does a Claude tick that
+finds its window still open. Either clears `slow_since`. Targets run continue-on-error
 so one failing target never blocks others in the same tick.
 
 A reported window end is believed only when it falls after the ping and at most 5 hours
@@ -394,7 +607,7 @@ Every ping attempt appends one line to `usage_window_primer.log`, in the form
 `<utc> <target_id> <kind> window_ends_at=<utc or none> <detail>`, and the log keeps its
 newest 1,000 lines. Its detail has every non-printable character, a terminal escape among them,
 turned into a space, so reading the log in a terminal never runs a sequence the CLI's
-text carried. Idle ticks write nothing. launchd's own captures of the tool's output are
+text carried. Idle ticks write nothing, and usage reads write no log line. launchd's own captures of the tool's output are
 `launchd.out.log` and `launchd.err.log` beside it. A run with no console at all, which has
 no output streams to capture, appends its output to `task.out.log` and `task.err.log`
 there instead.
@@ -422,27 +635,32 @@ A failed ping's detail is built from the evidence the ping left:
 ## Exit codes
 
 - `0`: success, including a tick that had nothing to do, a `limited` ping, a tick
-  cleanly paused on a signed-out CLI (`loggedIn: false`), and `--mode status` when
+  cleanly paused on a signed-out CLI (`loggedIn: false`), one whose ping was only slow (see
+  *When it is only slow*), one skipped over a recorded good answer, and `--mode status` when
   neither failing nor paused, whatever the agent's state.
-- `1`: a ping failed, an `auth status` probe errored while paused, `--mode status` found
+- `1`: a ping failed, or has been slow for an hour or 12 times in a row, or a tick was skipped
+  while the recorded state says so, an `auth status` probe errored while paused, `--mode status` found
   a failure streak or signed-out pause (see *When it keeps failing* and *When the Claude
-  CLI is signed out*), or, for `--mode install` / `--mode uninstall`, the scheduler did
-  not confirm the job (on Windows, also an install with no `pythonw.exe` beside the
+  CLI is signed out*), or, for `--mode install`, `--mode apply-schedule`, or
+  `--mode uninstall`, the scheduler did
+  not confirm the job, or `--mode set-state-aside` or `--mode reset-config` could not move or write the file (on Windows, also an install with no `pythonw.exe` beside the
   interpreter).
 - `2`: bad arguments (including an unreadable `--ping-output-file` or one given
   without `--state-dir`, a `--state-dir` holding a control character, a
   `--poll-minutes` that does not divide 60, a `--start` or `--last-run` that is not a
   valid ISO 8601 moment, a `--last-run` in the future, a blank `--prompt`, one starting
   with `-`, one of fewer than two words, or one holding a control character, a blank,
-  leading-`-`, or control-character `--model`, or a `claude` or `agy` at `install` or
-  `set-target --state on` that is not on `PATH`, cannot
-  be read, is a 0-byte Microsoft Store app alias, or on Windows is a `.cmd` or `.bat`
-  shim), a state directory another user owns or can write (see *The state directory*)
+  leading-`-`, or control-character `--model`, or a `claude` or `agy`, needed by `install`
+  or by turning a target's pings or usage on, that is not on `PATH`, cannot be read, is a
+  0-byte Microsoft Store app alias, or on Windows is a `.cmd` or `.bat` shim), a state directory another user owns or can write (see *The state directory*)
   or that install cannot create, no install yet, a tick on Windows whose `config.json`
   records a `.cmd` or `.bat` shim, or an unreadable `config.json` / `state.json`, a
   control character in one of its text fields included (the run that reports it leaves
-  the file untouched), or, for `--mode install`, a Toolkit Launcher present but not
+  the file untouched), or, for `--mode install` or `--mode apply-schedule`, a Toolkit
+  Launcher present but not
   healthy (see *The tick agent through Toolkit Launcher*).
+- `3`: a tick given `--report-skip`, `--mode set-target`, `--mode set-config`, `--mode apply-schedule`, `--mode set-state-aside`, or `--mode reset-config` did nothing because another
+  tick is running (see *One tick at a time*).
 
 ## Running the tests
 

@@ -41,26 +41,33 @@ def make_config(
     start: datetime | None = None,
     poll_minutes: int = 5,
     enabled: tuple[str, ...] = ("claude",),
+    show_usage: tuple[str, ...] = (),
     claude_path: str | None = FAKE_CLAUDE,
     agy_path: str | None = FAKE_AGY,
     models: Mapping[str, str] | None = None,
     prompt: str = DEFAULT_PROMPT,
     weekly_floors: Mapping[str, float] | None = None,
 ) -> PrimerConfig:
-    """Build a v2 `PrimerConfig` with *enabled* targets turned on."""
+    """Build a v2 `PrimerConfig` that pings *enabled* and reads *show_usage* targets.
+
+    Reads default to off, so a suite about pings sees only the ping's own commands.
+    """
     enabled_set = frozenset(enabled)
     model_map = {**DEFAULT_MODELS, **(models or {})}
     floor_map = weekly_floors or {}
     targets: dict[str, TargetConfig] = {}
     for tid in TARGET_IDS:
         is_on = tid in enabled_set
-        binary = (claude_path if tid == "claude" else agy_path) if is_on else None
+        shown = tid in show_usage
+        path = claude_path if tid == "claude" else agy_path
+        binary = path if is_on or shown else None
         targets[tid] = TargetConfig(
             enabled=is_on,
             binary_path=binary,
             model=model_map[tid],
             prompt=prompt,
             weekly_floor=floor_map.get(tid, 0.0),
+            show_usage=shown,
         )
     return PrimerConfig(poll_minutes=poll_minutes, start=start, targets=targets)
 
@@ -81,6 +88,7 @@ def make_seams(
     platform: str = "darwin",
     environ: Mapping[str, str] | None = None,
     python: str = FAKE_PYTHON,
+    awake_since: datetime | None = None,
 ) -> tuple[Seams, ScriptedRunner, io.StringIO, io.StringIO]:
     """Seams that touch nothing real, plus the runner and streams to assert on.
 
@@ -110,6 +118,8 @@ def make_seams(
         tray_layout=lambda: home / "tray-layout.json",
         # No launcher: the direct form, and the real launcher's locate is never run.
         launcher=lambda: None,
+        # Unknown unless a test says when: the real machine's own sleep is never read.
+        awake_since=lambda: awake_since,
     )
     return seams, runner, out, err
 
@@ -119,6 +129,7 @@ def install_config(
     *,
     start: datetime | None = None,
     enabled: tuple[str, ...] = ("claude",),
+    show_usage: tuple[str, ...] = (),
     claude_path: str | None = FAKE_CLAUDE,
     agy_path: str | None = FAKE_AGY,
     weekly_floors: Mapping[str, float] | None = None,
@@ -132,6 +143,7 @@ def install_config(
     config = make_config(
         start=start,
         enabled=enabled,
+        show_usage=show_usage,
         claude_path=claude_path,
         agy_path=agy_path,
         weekly_floors=weekly_floors,

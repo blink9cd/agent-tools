@@ -9,18 +9,20 @@ sentinel (``1970-01-01T00:00:00Z``), a floating ``now + 5h`` placeholder on an u
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 
+from agy_names import third_party_name
 from ping_output import (
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
     OUTCOME_OK,
     OUTCOME_SIGNED_OUT,
+    OUTCOME_TIMED_OUT,
     PingOutcome,
 )
+from process_run import TIMEOUT_EXIT_CODE
 from window_rules import trusted_window_end
 
 AGY_GEMINI_TARGET: Final = "agy_gemini"
@@ -73,9 +75,11 @@ class AgyBucketQuota:
 class AgyUsageSnapshot:
     """Classified result of one ``agy usage --json`` probe."""
 
-    outcome: Literal["ok", "signed_out", "failed"]
+    outcome: Literal["ok", "signed_out", "failed", "timed_out"]
     buckets: dict[str, AgyBucketQuota]
     detail: str
+    # Named after the models the third-party quota covers; None when they are unreadable.
+    third_party_name: str | None = None
 
 
 def _has_marker(text: str, markers: tuple[str, ...]) -> bool:
@@ -97,13 +101,12 @@ def _parse_fraction(value: object) -> float | None:
     # bool is an int subclass: JSON true/false must not read as 1.0/0.0.
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    fraction = float(value)
-    if not math.isfinite(fraction) or fraction < 0.0 or fraction > 1.0:
-        return None
-    return fraction
+    # Compared before converting: float() raises on an integer too large for it, and NaN
+    # fails every comparison.
+    return float(value) if 0.0 <= value <= 1.0 else None
 
 
-def _parse_reset_time(
+def parse_reset_time(
     value: object, *, now: datetime, validate_five_hour: bool
 ) -> datetime | None:
     """Parse a UTC ISO 8601 reset timestamp, rejecting sentinels and invalid bounds."""
@@ -173,7 +176,7 @@ def _collect_buckets(
             if kind == "five_hour" and remaining == 1.0:
                 target_slots[f"{kind}_resets_at"] = None
             else:
-                target_slots[f"{kind}_resets_at"] = _parse_reset_time(
+                target_slots[f"{kind}_resets_at"] = parse_reset_time(
                     entry.get("reset_time"),
                     now=now,
                     validate_five_hour=(kind == "five_hour"),
@@ -202,7 +205,8 @@ def parse_agy_usage_json(
         detail = _bounded_exit_detail(exit_code, stderr, stdout, "agy usage failed")
         if _has_marker(f"{stderr}\n{stdout}", _AUTH_ERROR_MARKERS):
             return AgyUsageSnapshot("signed_out", {}, detail)
-        return AgyUsageSnapshot("failed", {}, detail)
+        timed_out = exit_code == TIMEOUT_EXIT_CODE
+        return AgyUsageSnapshot("timed_out" if timed_out else "failed", {}, detail)
 
     try:
         payload = json.loads(stdout)
@@ -225,7 +229,10 @@ def parse_agy_usage_json(
         )
 
     return AgyUsageSnapshot(
-        "ok", _collect_buckets(groups, now=now), "usage snapshot parsed"
+        "ok",
+        _collect_buckets(groups, now=now),
+        "usage snapshot parsed",
+        third_party_name(groups),
     )
 
 
@@ -271,5 +278,7 @@ def parse_agy_ping_output(stdout: str, stderr: str, exit_code: int) -> PingOutco
             return PingOutcome(OUTCOME_SIGNED_OUT, None, detail)
         if _has_marker(combined, _RATE_LIMIT_MARKERS):
             return PingOutcome(OUTCOME_LIMITED, None, detail)
-        return PingOutcome(OUTCOME_FAILED, None, detail)
+        timed_out = exit_code == TIMEOUT_EXIT_CODE
+        kind = OUTCOME_TIMED_OUT if timed_out else OUTCOME_FAILED
+        return PingOutcome(kind, None, detail)
     return PingOutcome(OUTCOME_OK, None, "ping succeeded")

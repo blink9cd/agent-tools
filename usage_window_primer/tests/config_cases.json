@@ -1,0 +1,552 @@
+[
+  {
+    "name": "version 2",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1",
+    "reads": true,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "version 1 that says so",
+    "reads": true,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\", \"format\": 1}"
+  },
+  {
+    "name": "version 2.0",
+    "reads": true,
+    "text": "{\"format\": 2.0, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 3",
+    "reads": false,
+    "text": "{\"format\": 3, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version true",
+    "reads": false,
+    "text": "{\"format\": true, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version as text",
+    "reads": false,
+    "text": "{\"format\": \"2\", \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "no targets listed",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {}}"
+  },
+  {
+    "name": "an unknown target",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"bogus\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "targets as a list",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": []}"
+  },
+  {
+    "name": "a target as text",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": \"on\"}}"
+  },
+  {
+    "name": "every 1 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 1, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 2 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 2, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 3 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 3, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 4 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 4, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 6 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 6, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 10 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 10, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 12 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 12, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 15 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 15, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 20 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 20, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 30 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 30, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 60 minutes",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 60, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 0 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 0, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every -5 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": -5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 7 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 7, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 8 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 8, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 45 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 45, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 61 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 61, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "every 120 minutes",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 120, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1, every 7 minutes",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 7, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "an interval written 5.0",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5.0, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written 5e0",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5e0, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written 5.5",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5.5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written true",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": true, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written \"5\"",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": \"5\", \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written null",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": null, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written 1e400",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 1e400, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an interval written 99999999999999999999999",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 99999999999999999999999, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1, an interval written 5.0",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5.0, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "no interval",
+    "reads": false,
+    "text": "{\"format\": 2, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model with a line break",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"a\\nb\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model with a NUL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"a\\u0000b\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model with a DEL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"a\\u007fb\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model with a C1 control",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"a\\u0085b\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model with a lone surrogate",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"a\\ud800b\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "model as a number",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": 3, \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt with a line break",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"a\\nb\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt with a NUL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"a\\u0000b\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt with a DEL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"a\\u007fb\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt with a C1 control",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"a\\u0085b\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt with a lone surrogate",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"a\\ud800b\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "prompt as a number",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": 3, \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path with a line break",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"a\\nb\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path with a NUL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"a\\u0000b\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path with a DEL",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"a\\u007fb\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path with a C1 control",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"a\\u0085b\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path with a lone surrogate",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"a\\ud800b\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "binary_path as a number",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": 3, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1, model with a tab",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"a\\tb\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "version 1, no model",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": null, \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "version 1, prompt with a tab",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"a\\tb\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "version 1, no prompt",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": null, \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "version 1, claude_path with a tab",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"a\\tb\"}"
+  },
+  {
+    "name": "version 1, no claude_path",
+    "reads": false,
+    "text": "{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": null}"
+  },
+  {
+    "name": "a raw line break in the prompt",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply\nwith ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "other letters, a line separator, and an emoji",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"d\\u00e9j\\u00e0 \\u2028\\u200b\\ud83d\\ude00\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "an empty prompt",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "no binary path",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "no model",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "no pings setting",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "pings as a number",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": 1, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "no usage setting",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0}}}"
+  },
+  {
+    "name": "a null usage setting",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": null}}}"
+  },
+  {
+    "name": "a usage setting as text",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": \"yes\"}}}"
+  },
+  {
+    "name": "no floor",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"show_usage\": true}}}"
+  },
+  {
+    "name": "a null floor",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": null, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor of 0",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor of 0.99",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.99, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written 1.0",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 1.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written -0.1",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": -0.1, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written true",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": true, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written \"0.5\"",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": \"0.5\", \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written 1e400",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 1e400, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a floor written NaN",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": NaN, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 2026-12-01T10:00:00+00:00",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"2026-12-01T10:00:00+00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 2026-12-01T10:00:00.123456+00:00",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"2026-12-01T10:00:00.123456+00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 2026-12-01T10:00:00Z",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"2026-12-01T10:00:00Z\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 9999-12-01T00:00:00+00:00",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"9999-12-01T00:00:00+00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 2026-12-01T10:00:00",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"2026-12-01T10:00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 2026-12-01",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"2026-12-01\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of tomorrow",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"tomorrow\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of nothing",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 0001-01-01T00:00:00+00:00",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"0001-01-01T00:00:00+00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a start of 9999-12-31T00:00:00+00:00",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": \"9999-12-31T00:00:00+00:00\", \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1, a bad start",
+    "reads": false,
+    "text": "{\"start\": \"tomorrow\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "a start as a number",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": 0, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a byte-order mark",
+    "reads": false,
+    "text": "\ufeff{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "version 1, a byte-order mark",
+    "reads": false,
+    "text": "\ufeff{\"start\": null, \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"poll_minutes\": 5, \"claude_path\": \"/opt/bin/claude\"}"
+  },
+  {
+    "name": "cut short",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {"
+  },
+  {
+    "name": "nothing",
+    "reads": false,
+    "text": ""
+  },
+  {
+    "name": "null",
+    "reads": false,
+    "text": "null"
+  },
+  {
+    "name": "a list",
+    "reads": false,
+    "text": "[]"
+  },
+  {
+    "name": "a comma too many",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}},}"
+  },
+  {
+    "name": "a comma too many, then a line break",
+    "reads": false,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}},\n}"
+  },
+  {
+    "name": "a comma and a brace in the prompt",
+    "reads": true,
+    "text": "{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"say \\\"ok,}\\\" ,] \\\\\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "a comment",
+    "reads": false,
+    "text": "// x\n{\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}"
+  },
+  {
+    "name": "spaces around it",
+    "reads": true,
+    "text": "\n {\"format\": 2, \"poll_minutes\": 5, \"start\": null, \"targets\": {\"claude\": {\"enabled\": true, \"binary_path\": \"/opt/bin/claude\", \"model\": \"haiku\", \"prompt\": \"Reply with ok\", \"weekly_floor\": 0.0, \"show_usage\": true}}}\n"
+  },
+  {
+    "name": "UTF-16",
+    "reads": false,
+    "base64": "//57ACIAZgBvAHIAbQBhAHQAIgA6ACAAMgAsACAAIgBwAG8AbABsAF8AbQBpAG4AdQB0AGUAcwAiADoAIAA1ACwAIAAiAHMAdABhAHIAdAAiADoAIABuAHUAbABsACwAIAAiAHQAYQByAGcAZQB0AHMAIgA6ACAAewAiAGMAbABhAHUAZABlACIAOgAgAHsAIgBlAG4AYQBiAGwAZQBkACIAOgAgAHQAcgB1AGUALAAgACIAYgBpAG4AYQByAHkAXwBwAGEAdABoACIAOgAgACIALwBvAHAAdAAvAGIAaQBuAC8AYwBsAGEAdQBkAGUAIgAsACAAIgBtAG8AZABlAGwAIgA6ACAAIgBoAGEAaQBrAHUAIgAsACAAIgBwAHIAbwBtAHAAdAAiADoAIAAiAFIAZQBwAGwAeQAgAHcAaQB0AGgAIABvAGsAIgAsACAAIgB3AGUAZQBrAGwAeQBfAGYAbABvAG8AcgAiADoAIAAwAC4AMAAsACAAIgBzAGgAbwB3AF8AdQBzAGEAZwBlACIAOgAgAHQAcgB1AGUAfQB9AH0A"
+  },
+  {
+    "name": "UTF-16 with no mark",
+    "reads": false,
+    "base64": "ewAiAGYAbwByAG0AYQB0ACIAOgAgADIALAAgACIAcABvAGwAbABfAG0AaQBuAHUAdABlAHMAIgA6ACAANQAsACAAIgBzAHQAYQByAHQAIgA6ACAAbgB1AGwAbAAsACAAIgB0AGEAcgBnAGUAdABzACIAOgAgAHsAIgBjAGwAYQB1AGQAZQAiADoAIAB7ACIAZQBuAGEAYgBsAGUAZAAiADoAIAB0AHIAdQBlACwAIAAiAGIAaQBuAGEAcgB5AF8AcABhAHQAaAAiADoAIAAiAC8AbwBwAHQALwBiAGkAbgAvAGMAbABhAHUAZABlACIALAAgACIAbQBvAGQAZQBsACIAOgAgACIAaABhAGkAawB1ACIALAAgACIAcAByAG8AbQBwAHQAIgA6ACAAIgBSAGUAcABsAHkAIAB3AGkAdABoACAAbwBrACIALAAgACIAdwBlAGUAawBsAHkAXwBmAGwAbwBvAHIAIgA6ACAAMAAuADAALAAgACIAcwBoAG8AdwBfAHUAcwBhAGcAZQAiADoAIAB0AHIAdQBlAH0AfQB9AA=="
+  },
+  {
+    "name": "a byte that is no UTF-8",
+    "reads": false,
+    "base64": "eyJmb3JtYXQiOiAyLCAicG9sbF9taW51dGVzIjogNSwgInN0YXJ0IjogbnVsbCwgInRhcmdldHMiOiB7ImNsYXVkZSI6IHsiZW5hYmxlZCI6IHRydWUsICJiaW5hcnlfcGF0aCI6ICIvb3B0L2Jpbi9jbGF1ZGUiLCAibW9kZWwiOiAiaGFpa3UiLCAicHJvbXB0IjogIlJlcP95IHdpdGggb2siLCAid2Vla2x5X2Zsb29yIjogMC4wLCAic2hvd191c2FnZSI6IHRydWV9fX0="
+  }
+]

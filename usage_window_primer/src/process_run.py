@@ -1,8 +1,8 @@
 """Run one external command with a hard timeout; return (exit code, stdout, stderr).
 
 The single subprocess seam for the usage_window_primer tool: the ping (`ping_runner`), every
-`id` / `launchctl` call (`launch_agent`), the failure notification's `osascript`
-(`failure_alert`) and every `schtasks` call (`task_agent`) go through `run_process`, and
+`id` / `launchctl` call (`launch_agent`), the failure notification (`failure_alert`),
+and every `schtasks` call (`task_agent`) go through `run_process`, and
 unit tests replace it with a fake of the same shape. A command that cannot finish, or that
 the OS cannot start, comes back as a distinct exit code rather than an exception, so callers classify
 one tuple instead of catching two exception families. An argument the OS cannot receive

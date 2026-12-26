@@ -15,9 +15,11 @@ from ping_output import PingOutcome
 from process_run import Runner
 
 # Zero-token usage probe timeout.
-AGY_USAGE_TIMEOUT_SECONDS: Final = 30.0
-# Inner CLI print timeout passed to ``agy --print`` (leaves 10 s headroom for bounded_run).
-AGY_PRINT_TIMEOUT_ARG: Final = "110s"
+AGY_USAGE_TIMEOUT_SECONDS: Final = 120.0
+# Inner CLI print timeout passed to ``agy --print``. It is past the outer one, so a slow ping
+# ends at the outer limit and is recorded as a timeout. Were it the shorter, the CLI would
+# give up first with an error of its own, and slow would read as failed.
+AGY_PRINT_TIMEOUT_ARG: Final = "150s"
 # Outer ``bounded_run`` timeout wrapping ``agy --print``.
 AGY_PING_TIMEOUT_SECONDS: Final = 120.0
 

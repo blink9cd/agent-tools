@@ -57,7 +57,11 @@ class CliRenderStatusAndHooksTest(unittest.TestCase):
                     )
                 ),
             )
-            seams, _runner, out, err = make_seams(home, {})
+            answers = {
+                (ID_COMMAND, "-u"): [(0, "501\n", "")],
+                (LAUNCHCTL, "print"): [(0, "state = running\n", "")],
+            }
+            seams, _runner, out, err = make_seams(home, answers)
             code = main(
                 ["--mode", "render-status", "--state-dir", str(state_dir)], seams=seams
             )
@@ -73,7 +77,11 @@ class CliRenderStatusAndHooksTest(unittest.TestCase):
             home = Path(tmp) / "home"
             state_dir = Path(tmp) / "state"
             state_dir.mkdir(mode=PRIVATE_DIR_MODE)
-            seams, _runner, out, err = make_seams(home, {})
+            answers = {
+                (ID_COMMAND, "-u"): [(0, "501\n", "")],
+                (LAUNCHCTL, "print"): [(0, "state = running\n", "")],
+            }
+            seams, _runner, out, err = make_seams(home, answers)
             code = main(
                 ["--mode", "render-status", "--state-dir", str(state_dir)], seams=seams
             )
@@ -112,6 +120,7 @@ class CliRenderStatusAndHooksTest(unittest.TestCase):
                     (113, "", "Could not find service"),
                     (0, "loaded", ""),
                 ],
+                (LAUNCHCTL, "enable"): [(0, "", "")],
                 (LAUNCHCTL, "bootstrap"): [(0, "", "")],
             }
             seams, _runner, _out, err = make_seams(

@@ -1,50 +1,54 @@
-"""Tell the person at this Mac when a usage window primer target keeps failing, and when it recovers.
+"""Tell the person at this machine when a usage window primer target keeps failing, and when it recovers.
 
 A tick that fails exits 1 and logs one line, but nothing reads the agent's log, state
 or exit code: a failure streak from an expired login once ran for days unnoticed. This
-module decides when a per-target streak deserves a notification and shows it through
-`osascript`, naming the affected target (`TARGET_DISPLAY_NAMES`).
+module decides when a per-target streak deserves a notification and delegates platform
+command building to `desktop_notify`, naming the affected target (`display_name`).
 
 The threshold is `ALERT_AFTER_FAILURES`: at the default 5-minute poll that is an hour
-of failed ticks while the Mac is awake, long enough that a brief outage clears without a
+of failed ticks while the machine is awake, long enough that a brief outage clears without a
 notification, short enough that a lasting fault such as an expired login is reported
-within the hour. The counter a tick keeps only ever rises by one or resets to zero, so a
+within the hour. The counter a tick keeps only ever rises by one or starts over, so a
 streak crosses the threshold exactly once and clears exactly once: one notification
 each, never one per tick.
 
-The notification text goes to `osascript` as argv, never spliced into the AppleScript
-source, so no quoting layer exists to get wrong: the detail quoted from a failed ping is
-the CLI's own text, and a quote or backslash in it cannot end a string literal it is
-never inside.
-
-Windows has no notification route yet: there `send_alert` runs nothing and returns
-`UNSUPPORTED_ON_WIN32`, which the tick reports as its usual warning line.
+The notification text is never spliced into script source: `desktop_notify` passes it as
+argv items to `osascript` on macOS and through environment variables to a constant
+PowerShell toast script on Windows, and every platform other than darwin and win32
+reports unsupported without running anything.
 """
 
 from __future__ import annotations
 
+import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TextIO
 
-from ping_output import OUTCOME_LIMITED, OUTCOME_OK, OUTCOME_SIGNED_OUT
+# desktop_notify, at one fixed place: its folder directly under the repository root,
+# as process_run places bounded_run, and for the same reason.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop_notify"))
+
+import desktop_notify
+from ping_output import (
+    OUTCOME_LIMITED,
+    OUTCOME_OK,
+    OUTCOME_SIGNED_OUT,
+    OUTCOME_TIMED_OUT,
+)
 from process_run import Runner
-from state_store import TARGET_DISPLAY_NAMES, TargetState
+from state_store import EMPTY_TARGET_STATE, TargetState
+from target_names import display_name
+from window_rules import OUTCOME_WEEKLY_GUARDED
 
 ALERT_AFTER_FAILURES = 12  # an hour of 5-minute ticks while awake
-NOTIFY_TIMEOUT_SECONDS = 10.0
-# Its absolute macOS path, never looked up on PATH, so no folder earlier on PATH can
-# choose what runs with the alert's text.
-OSASCRIPT = "/usr/bin/osascript"
+NOTIFY_TIMEOUT_SECONDS = desktop_notify.NOTIFY_TIMEOUT_S
 # A notification is a glance, not a record: usage_window_primer.log carries the longer detail.
 _MESSAGE_MAX_CHARS = 200
-_SIGN_IN_HINTS: dict[str, str] = {
-    "claude": "Sign in with 'claude' to resume.",
-}
 _DEFAULT_SIGN_IN_HINT = "Sign in to resume."
 _EXIT_OK = 0
-UNSUPPORTED_ON_WIN32 = "alert notifications are not supported on win32 yet"
 
 
 @dataclass(frozen=True)
@@ -59,13 +63,13 @@ class Alert:
 Notifier = Callable[[Alert], object]
 
 
-def _target_label(target_id: str) -> str:
-    """Human-readable display name for *target_id*, falling back to *target_id*."""
-    return TARGET_DISPLAY_NAMES.get(target_id, target_id)
-
-
 def alert_for(
-    before: int, after: int, detail: str, *, target_id: str = "claude"
+    before: int,
+    after: int,
+    detail: str,
+    *,
+    target_id: str = "claude",
+    label: str | None = None,
 ) -> Alert | None:
     """The notification a tick owes, given the failure count *before* and *after* it.
 
@@ -73,20 +77,71 @@ def alert_for(
     character that is not printable (NUL and the other control characters, newlines,
     tabs, a lone surrogate) turned into a space, and then its whitespace collapsed to
     single spaces. The detail is the CLI's own text: a NUL or a lone surrogate in argv
-    makes `osascript` fail to start at all, the CLI's error message can span lines, and a
-    message cut to its cap must not spend it on blank ones.
+    makes a child process fail to start at all, the CLI's error message can span lines,
+    and a message cut to its cap must not spend it on blank ones. *label* names the
+    target; without one its built-in name is used.
     """
-    label = _target_label(target_id)
+    label = label or display_name(target_id, EMPTY_TARGET_STATE)
     if before < ALERT_AFTER_FAILURES <= after:
         printable = "".join(c if c.isprintable() else " " for c in detail)
         latest = " ".join(printable.split())
         title = f"{label} usage window primer is failing"
-        message = f"{label}: {after} pings in a row have failed. Latest: {latest}"
+        # True of a failure and a timeout alike: a slow ping may have been sent.
+        message = f"{label}: no ping has got through in {after} tries. Latest: {latest}"
         return Alert(title, message[:_MESSAGE_MAX_CHARS])
     if before >= ALERT_AFTER_FAILURES and after == 0:
         title = f"{label} usage window primer recovered"
-        message = f"{label}: a ping got through after {before} failures in a row."
+        message = f"{label}: a ping got through after {before} tries that did not."
         return Alert(title, message)
+    return None
+
+
+def _quiet_end_alert(before: TargetState, label: str) -> Alert | None:
+    """The notification owed when an open window, not a ping, ended *before*'s trouble."""
+    if before.last_outcome == OUTCOME_SIGNED_OUT:
+        return Alert(
+            f"{label} usage window primer resumed",
+            f"Usage window primer resumed: {label} is signed in and its window is open.",
+        )
+    if not is_failing(before.consecutive_failures):
+        return None
+    return Alert(
+        f"{label} usage window primer recovered",
+        f"{label}: its window is open, so no ping is due. The last "
+        f"{before.consecutive_failures} tries got none through.",
+    )
+
+
+def _check_answered_alert(
+    before: TargetState, after: TargetState, label: str
+) -> Alert | None:
+    """The notification owed when a check ended *before*'s trouble but the ping did not get through.
+
+    A sign-in is confirmed when a slow ping is recorded as ``timed_out``: a check that was
+    slow itself would have kept ``signed_out``. The pause was announced, so its end is too,
+    here, since no later tick will know of it. The same goes for a weekly pause whose reads
+    had been slow for long enough to be announced.
+    """
+    if (
+        before.last_outcome == OUTCOME_SIGNED_OUT
+        and after.last_outcome == OUTCOME_TIMED_OUT
+    ):
+        return Alert(
+            f"{label} usage window primer resumed",
+            f"Usage window primer resumed: {label} is signed in, but its first ping is "
+            "slow. It will be tried again.",
+        )
+    started_over = 0 < after.consecutive_failures < before.consecutive_failures
+    # Tries counted during a sign-out are left out: they were never announced.
+    announced = before.last_outcome == OUTCOME_WEEKLY_GUARDED and is_failing(
+        before.consecutive_failures
+    )
+    if announced and started_over:
+        return Alert(
+            f"{label} usage window primer recovered",
+            f"{label}: its quota can be read again after {before.consecutive_failures} "
+            "tries. The ping after that has not got through yet.",
+        )
     return None
 
 
@@ -102,29 +157,38 @@ def alert_for_transition(
     Entering ``signed_out`` fires one pause notification (even when transitioning
     directly from a failure streak, so no bogus recovery alert fires); staying
     ``signed_out`` is silent; recovering from ``signed_out`` to ``ok`` or ``limited``
-    fires one resume notification. Every other transition delegates to `alert_for`.
+    fires one resume notification, and so does a confirmed sign-in whose first ping is only
+    slow. Trouble that ended without a ping is worded so, and a
+    weekly pause ends it silently. Every other transition delegates to `alert_for`.
     """
-    label = _target_label(target_id)
+    label = display_name(target_id, after)
     was_signed_out = before.last_outcome == OUTCOME_SIGNED_OUT
     now_signed_out = after.last_outcome == OUTCOME_SIGNED_OUT
     if not was_signed_out and now_signed_out:
-        hint = _SIGN_IN_HINTS.get(target_id, _DEFAULT_SIGN_IN_HINT)
         return Alert(
             f"{label} usage window primer paused",
-            f"Usage window primer paused: {label} is signed out. {hint}",
+            f"Usage window primer paused: {label} is signed out. {_DEFAULT_SIGN_IN_HINT}",
         )
     if was_signed_out and now_signed_out:
         return None
-    if was_signed_out and after.last_outcome in (OUTCOME_OK, OUTCOME_LIMITED):
+    good = after.last_outcome in (OUTCOME_OK, OUTCOME_LIMITED)
+    if after.consecutive_failures == 0 and before.last_ping_at == after.last_ping_at:
+        return _quiet_end_alert(before, label) if good else None
+    if was_signed_out and good:
         return Alert(
             f"{label} usage window primer resumed",
             f"Usage window primer resumed: {label} is signed in and a ping got through.",
         )
+    answered = _check_answered_alert(before, after, label)
+    if answered is not None:
+        return answered
     return alert_for(
-        before.consecutive_failures,
+        # Tries counted during a sign-out were never announced: the pause was.
+        0 if was_signed_out else before.consecutive_failures,
         after.consecutive_failures,
         detail,
         target_id=target_id,
+        label=label,
     )
 
 
@@ -152,6 +216,7 @@ def notify_transition(
     platform: str,
     err: TextIO,
     target_id: str = "claude",
+    environ: Mapping[str, str] | None = None,
 ) -> None:
     """Send any alert owed by *before* -> *after*, reporting a refused one to *err*.
 
@@ -161,7 +226,7 @@ def notify_transition(
     alert = alert_for_transition(before, after, detail, target_id=target_id)
     if alert is None:
         return
-    problem = send_alert(run, alert, platform=platform)
+    problem = send_alert(run, alert, platform=platform, environ=environ)
     if problem is not None:
         print(f"WARNING: could not show the alert notification: {problem}", file=err)
 
@@ -171,46 +236,45 @@ def is_failing(consecutive_failures: int) -> bool:
     return consecutive_failures >= ALERT_AFTER_FAILURES
 
 
-def build_notify_command(alert: Alert) -> list[str]:
-    """The `osascript` command that shows *alert*, its text passed as arguments.
+def build_notify_command(
+    alert: Alert,
+    *,
+    platform: str = sys.platform,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[list[str], dict[str, str]] | None:
+    """The argv and child environment that show *alert* on *platform*, else None.
 
-    A ``--`` separates the script from the arguments: without it `osascript` reads a
-    title starting with ``-`` as one of its own options and exits 2 with no
-    notification. Its option parsing stops at the first non-option argument, so only
-    the title is exposed without it, but the separator protects whatever text either
-    one holds. It is not passed to the script: the title is still item 1 of argv.
+    Delegates to `desktop_notify.notify_argv`, which passes the text as argv items on
+    macOS and through environment variables to a constant PowerShell script on Windows.
     """
-    return [
-        OSASCRIPT,
-        "-e",
-        "on run argv",
-        "-e",
-        "display notification (item 2 of argv) with title (item 1 of argv)",
-        "-e",
-        "end run",
-        "--",
+    return desktop_notify.notify_argv(
         alert.title,
         alert.message,
-    ]
+        platform=platform,
+        environ=os.environ if environ is None else environ,
+    )
 
 
 def send_alert(
-    run: Runner, alert: Alert, *, platform: str = sys.platform
+    run: Runner,
+    alert: Alert,
+    *,
+    platform: str = sys.platform,
+    environ: Mapping[str, str] | None = None,
 ) -> str | None:
-    """Show *alert* through *run*; None when `osascript` accepted it, else why not.
+    """Show *alert* through *run*; None when the notifier accepted it, else why not.
 
-    Never raises for a failed run: *run* reports a missing `osascript` as exit 127 and a
+    Never raises for a failed run: *run* reports a missing notifier as exit 127 and a
     hung one as a timeout exit, and the caller only reports the problem. An alert from
-    `alert_for` holds only printable text, so no NUL or lone surrogate in its argv can
-    stop the command from starting. On win32 nothing is run and the answer is
-    `UNSUPPORTED_ON_WIN32`.
+    `alert_for` holds only printable text, and `desktop_notify` also escapes hidden
+    characters before building the command. On an unsupported platform nothing is run
+    and the answer names the platform.
     """
-    # A plain comparison, not a pragma'd branch: both sides run on every host in tests.
-    if platform == "win32":
-        return UNSUPPORTED_ON_WIN32
-    code, _out, err = run(
-        build_notify_command(alert), NOTIFY_TIMEOUT_SECONDS, None, None
-    )
+    built = build_notify_command(alert, platform=platform, environ=environ)
+    if built is None:
+        return f"alert notifications are not supported on {platform}"
+    argv, env = built
+    code, _out, err = run(argv, NOTIFY_TIMEOUT_SECONDS, env, None)
     if code == _EXIT_OK:
         return None
     return f"exit {code}: {' '.join(err.split())}"

@@ -111,7 +111,7 @@ class StatusTest(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            list(sections["Claude CLI"].items()),
+            list(sections["Claude"].items()),
             [
                 ("last attempt", f"{format_local(_ATTEMPT)} (failed)"),
                 ("last success", format_local(_LAST)),
@@ -121,8 +121,8 @@ class StatusTest(unittest.TestCase):
                 ("health", "ok"),
             ],
         )
-        self.assertEqual(sections["Gemini 5h"], {"status": "disabled"})
-        self.assertEqual(sections["3P 5h"], {"status": "disabled"})
+        self.assertEqual(sections["Gemini"], {"status": "disabled"})
+        self.assertEqual(sections["Antigravity other models"], {"status": "disabled"})
 
     def test_status_is_healthy_below_the_failure_threshold(self) -> None:
         install_config(self.state_dir)
@@ -133,7 +133,7 @@ class StatusTest(unittest.TestCase):
             ),
         )
         code, _g, sections, _err = self._status(_answers((0, "", "")))
-        self.assertEqual((code, sections["Claude CLI"]["health"]), (EXIT_OK, "ok"))
+        self.assertEqual((code, sections["Claude"]["health"]), (EXIT_OK, "ok"))
 
     def test_status_exits_1_while_an_enabled_target_has_a_failure_streak(self) -> None:
         install_config(self.state_dir)
@@ -145,7 +145,7 @@ class StatusTest(unittest.TestCase):
         )
         code, _g, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(
-            (code, sections["Claude CLI"]["health"]),
+            (code, sections["Claude"]["health"]),
             (EXIT_FAILED, "failing (12 pings in a row)"),
         )
 
@@ -164,8 +164,8 @@ class StatusTest(unittest.TestCase):
         )
         code, _g, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(code, EXIT_OK)
-        self.assertEqual(sections["Gemini 5h"], {"status": "disabled"})
-        self.assertEqual(sections["3P 5h"], {"status": "disabled"})
+        self.assertEqual(sections["Gemini"], {"status": "disabled"})
+        self.assertEqual(sections["Antigravity other models"], {"status": "disabled"})
 
     def test_status_exits_1_when_enabled_agy_target_is_failing(self) -> None:
         install_config(self.state_dir, enabled=("claude", "agy_gemini"))
@@ -177,7 +177,7 @@ class StatusTest(unittest.TestCase):
         )
         code, _g, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(code, EXIT_FAILED)
-        self.assertEqual(sections["Gemini 5h"]["health"], "failing (12 pings in a row)")
+        self.assertEqual(sections["Gemini"]["health"], "failing (12 pings in a row)")
 
     def test_status_exits_0_when_weekly_guarded_had_prior_failures(self) -> None:
         install_config(self.state_dir, enabled=("agy_gemini",))
@@ -191,9 +191,7 @@ class StatusTest(unittest.TestCase):
         )
         code, _g, sections, _err = self._status(_answers((0, "", "")))
         self.assertEqual(code, EXIT_OK)
-        self.assertEqual(
-            sections["Gemini 5h"]["health"], "guarded (weekly floor reached)"
-        )
+        self.assertEqual(sections["Gemini"]["health"], "guarded (weekly floor reached)")
 
     def test_status_dates_a_failure_by_its_attempt_not_the_last_success(self) -> None:
         install_config(self.state_dir)
@@ -206,7 +204,7 @@ class StatusTest(unittest.TestCase):
             ),
         )
         _code, _g, sections, _err = self._status(_answers((0, "", "")))
-        claude = sections["Claude CLI"]
+        claude = sections["Claude"]
         self.assertEqual(
             (claude["last attempt"], claude["last success"]),
             (f"{format_local(_ATTEMPT)} (failed)", format_local(_LAST)),
@@ -230,7 +228,7 @@ class StatusTest(unittest.TestCase):
                     ),
                 )
                 _code, _g, sections, _err = self._status(_answers((0, "", "")))
-                claude = sections["Claude CLI"]
+                claude = sections["Claude"]
                 self.assertEqual(
                     (claude["last attempt"], claude["last success"]),
                     (expected, format_local(_LAST)),
@@ -239,7 +237,7 @@ class StatusTest(unittest.TestCase):
     def test_status_shows_the_next_tick_when_the_ping_is_already_due(self) -> None:
         install_config(self.state_dir)
         _code, global_rows, sections, _err = self._status(_answers((0, "", "")))
-        claude = sections["Claude CLI"]
+        claude = sections["Claude"]
         self.assertEqual(claude["next ping due"], "at the next tick")
         self.assertEqual(global_rows["start"], "not set")
         self.assertEqual(claude["last attempt"], "never (none)")
@@ -268,7 +266,7 @@ class StatusTest(unittest.TestCase):
     def test_status_without_an_install_exits_2(self) -> None:
         code, global_rows, sections, err = self._status({})
         self.assertEqual((code, global_rows, sections), (EXIT_USAGE, {}, {}))
-        self.assertIn("run --mode install first", err)
+        self.assertIn("Reset Settings or Install", err)
 
 
 class ParserAndMainTest(unittest.TestCase):
@@ -281,7 +279,7 @@ class ParserAndMainTest(unittest.TestCase):
         ):
             code = main(["--mode", "status", "--state-dir", tmp])
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("run --mode install first", err.getvalue())
+        self.assertIn("Reset Settings or Install", err.getvalue())
 
     def test_default_seams_read_the_real_clock_and_path(self) -> None:
         seams = Seams()
@@ -314,12 +312,16 @@ class ParserAndMainTest(unittest.TestCase):
             "(default: /opt/fake/state)",
             "Prerequisites: macOS (a launchd user agent) or Windows (a Task Scheduler "
             "task)",
+            "--mode apply-schedule to change schedule settings",
             "Exit codes:",
             "the scheduler did not confirm the job",
             "--mode status found a failure streak",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, " ".join(text.split()))
+        self.assertNotIn(
+            "and again to change schedule settings", " ".join(text.split())
+        )
 
     def test_mode_is_required(self) -> None:
         with (

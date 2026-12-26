@@ -11,17 +11,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from failure_alert import is_failing
-from ping_output import OUTCOME_FAILED, OUTCOME_SIGNED_OUT
+from ping_output import OUTCOME_FAILED, OUTCOME_SIGNED_OUT, OUTCOME_TIMED_OUT
+from slow_rule import is_slow_overdue, is_streak
 from state_store import (
     EMPTY_TARGET_STATE,
-    TARGET_DISPLAY_NAMES,
     TARGET_IDS,
     PrimerConfig,
     PrimerState,
     TargetState,
     to_utc_iso,
 )
+from target_names import display_name
+from usage_view import usage_rows
 from window_rules import OUTCOME_WEEKLY_GUARDED, next_ping_due
 
 # The longest detail one log line carries. A failed result's error message arrives from the
@@ -147,7 +148,7 @@ def _attempt_text(state: TargetState) -> str:
         return format_local(state.last_attempt_at)
     if state.last_outcome is None:
         return "never"
-    if state.last_outcome in (OUTCOME_FAILED, OUTCOME_SIGNED_OUT):
+    if state.last_outcome in (OUTCOME_FAILED, OUTCOME_SIGNED_OUT, OUTCOME_TIMED_OUT):
         return "unknown"
     return _local_or(state.last_ping_at, "never")
 
@@ -159,36 +160,24 @@ def _next_due_text(due: datetime | None, now: datetime) -> str:
     return format_local(due)
 
 
-def _health_text(state: TargetState) -> str:
+def _health_text(state: TargetState, now: datetime) -> str:
     """Whether the target's pings are getting through, as status prints it."""
     if state.last_outcome == OUTCOME_SIGNED_OUT:
         since = _local_or(state.signed_out_since, "unknown")
         return f"paused (signed out since {since})"
-    if state.last_outcome == OUTCOME_WEEKLY_GUARDED:
-        return "guarded (weekly floor reached)"
-    if is_failing(state.consecutive_failures):
+    if is_streak(state):
         return f"failing ({state.consecutive_failures} pings in a row)"
-    return "ok"
+    guarded = state.last_outcome == OUTCOME_WEEKLY_GUARDED
+    parts = ["guarded (weekly floor reached)"] if guarded else []
+    if is_slow_overdue(state, now):
+        since = _local_or(state.slow_since, "unknown")
+        parts.append(f"slow (no answer since {since})")
+    return ", ".join(parts) or "ok"
 
 
-def _target_rows(
-    state: TargetState,
-    *,
-    enabled: bool,
-    start: datetime | None,
-    now: datetime,
-) -> list[tuple[str, str]]:
-    """The (label, value) rows for one target."""
-    if not enabled:
-        return [("status", "disabled")]
-    due = next_ping_due(start, state.window_ends_at)
-    window_ends = _local_or(state.window_ends_at, "unknown")
-    rows: list[tuple[str, str]] = [
-        ("last attempt", f"{_attempt_text(state)} ({state.last_outcome or 'none'})"),
-        ("last success", _local_or(state.last_ping_at, "never")),
-        ("window ends", f"{window_ends} ({state.window_end_source or 'none'})"),
-        ("next ping due", _next_due_text(due, now)),
-    ]
+def _quota_rows(state: TargetState) -> list[tuple[str, str]]:
+    """The quota the ping itself last saw, for a target whose usage is not shown."""
+    rows: list[tuple[str, str]] = []
     if state.five_hour_remaining is not None:
         rows.append(
             ("5h remaining", f"{round(state.five_hour_remaining * _PERCENT_SCALE)}%")
@@ -200,8 +189,34 @@ def _target_rows(
                 f"{weekly_text} (resets {format_local(state.weekly_resets_at)})"
             )
         rows.append(("weekly remaining", weekly_text))
+    return rows
+
+
+def _target_rows(
+    state: TargetState,
+    *,
+    enabled: bool,
+    show_usage: bool,
+    start: datetime | None,
+    now: datetime,
+) -> list[tuple[str, str]]:
+    """The (label, value) rows for one target."""
+    if not enabled and not show_usage:
+        return [("status", "disabled")]
+    usage = usage_rows(state.usage, now=now, show_moment=format_local)
+    if not enabled:
+        return [("pings", "off"), *usage]
+    due = next_ping_due(start, state.window_ends_at)
+    window_ends = _local_or(state.window_ends_at, "unknown")
+    rows: list[tuple[str, str]] = [
+        ("last attempt", f"{_attempt_text(state)} ({state.last_outcome or 'none'})"),
+        ("last success", _local_or(state.last_ping_at, "never")),
+        ("window ends", f"{window_ends} ({state.window_end_source or 'none'})"),
+        ("next ping due", _next_due_text(due, now)),
+    ]
+    rows.extend(usage if show_usage else _quota_rows(state))
     rows.append(("consecutive failures", str(state.consecutive_failures)))
-    rows.append(("health", _health_text(state)))
+    rows.append(("health", _health_text(state, now)))
     return rows
 
 
@@ -233,12 +248,19 @@ def format_status(
     for target_id in TARGET_IDS:
         tcfg = config.targets.get(target_id) if config is not None else None
         enabled = True if tcfg is None else tcfg.enabled
+        show_usage = tcfg is not None and tcfg.show_usage
         tstate = state.targets.get(target_id, EMPTY_TARGET_STATE)
         lines.append("")
-        lines.append(f"[{TARGET_DISPLAY_NAMES[target_id]}]")
+        lines.append(f"[{display_name(target_id, tstate)}]")
         lines.extend(
             _format_aligned_rows(
-                _target_rows(tstate, enabled=enabled, start=start, now=now),
+                _target_rows(
+                    tstate,
+                    enabled=enabled,
+                    show_usage=show_usage,
+                    start=start,
+                    now=now,
+                ),
                 indent="  ",
             )
         )

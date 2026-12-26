@@ -253,7 +253,9 @@ class WeeklyFloorTest(unittest.TestCase):
                 self.assertEqual(validate_weekly_floor(value), expected)
 
     def test_invalid_weekly_floors_are_refused(self) -> None:
-        for value in (-0.01, 1.0, 1.5, float("nan"), float("inf"), float("-inf"), True):
+        not_finite = (float("nan"), float("inf"), float("-inf"))
+        # The last is an integer too large for a float to hold.
+        for value in (-0.01, 1.0, 1.5, *not_finite, True, 10**400):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_weekly_floor(value)
 

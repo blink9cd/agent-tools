@@ -166,7 +166,7 @@ class WeeklyGuardTest(unittest.TestCase):
         self.assertFalse(is_weekly_guarded(0.06, 0.05))
         self.assertFalse(is_weekly_guarded(None, 0.0))
 
-    def test_apply_weekly_guard_records_outcome_without_incrementing_failures(
+    def test_apply_weekly_guard_records_outcome_and_ends_a_run_of_failures(
         self,
     ) -> None:
         weekly_reset = _NOW + timedelta(days=2)
@@ -178,7 +178,7 @@ class WeeklyGuardTest(unittest.TestCase):
             weekly_resets_at=weekly_reset,
         )
         self.assertEqual(state.last_outcome, OUTCOME_WEEKLY_GUARDED)
-        self.assertEqual(state.consecutive_failures, _PRIOR.consecutive_failures)
+        self.assertEqual(state.consecutive_failures, 0)
         self.assertEqual(state.last_attempt_at, _NOW)
         self.assertEqual(state.last_ping_at, _PRIOR.last_ping_at)
         self.assertIsNone(state.window_ends_at)

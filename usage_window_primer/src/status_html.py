@@ -13,12 +13,17 @@ Entry point assumptions
 Import-only: called from ``usage_window_primer.py`` (during ``install``, ``set-target``,
 ``tick``, and ``--mode render-status``). ``status_page_kit`` sits directly under the
 repository root.
+
+Pings and usage
+---------------
+A target whose usage is shown lists the limits its last usage read found in place of the
+weekly quota, and has a card whether or not it is pinged.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -28,14 +33,16 @@ from typing import Final
 sys.path.append(str(Path(__file__).resolve().parents[2] / "status_page_kit"))
 
 import status_page_kit as kit  # noqa: E402 - import follows the sys.path bootstrap above
+from atomic_io import read_bytes_nofollow  # noqa: E402 - same bootstrap
 from state_store import (  # noqa: E402 - same bootstrap
     EMPTY_TARGET_STATE,
+    LOG_FILE_MAX_BYTES,
     LOG_FILENAME,
-    TARGET_DISPLAY_NAMES,
     TARGET_IDS,
     PrimerConfig,
     PrimerState,
 )
+from slow_rule import has_ping_trouble  # noqa: E402 - same bootstrap
 from status_html_cards import (  # noqa: E402 - same bootstrap
     TargetSummary,
     classify_target,
@@ -45,6 +52,8 @@ from status_html_cards import (  # noqa: E402 - same bootstrap
     target_grid,
 )
 from status_view import ParsedLogLine, parse_log_line  # noqa: E402 - same bootstrap
+from target_names import display_names  # noqa: E402 - same bootstrap
+import tray_view  # noqa: E402 - same bootstrap
 
 #: File name written inside the state directory.
 STATUS_HTML_FILENAME: Final = "status.html"
@@ -57,11 +66,11 @@ _TAB_KEYS: Final = ("overview", "log", "config")
 _LOG_HEADERS: Final = ("Time (UTC)", "Target", "Outcome", "Detail")
 
 #: Monochrome primer mark, the same geometry as the tray's PrimerMark: a 300-degree arc of
-#: radius 9 from 2 o'clock clockwise round to 12 o'clock, so the 60-degree opening sits in
-#: the upper right, around a 4-point spark whose sides curve in toward the center.
+#: radius 9 from 12 o'clock clockwise round to 10 o'clock, so the 60-degree opening sits in
+#: the upper left, around a 4-point spark whose sides curve in toward the center.
 _A1_MARK: Final = (
     '<svg class="mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
-    '<path d="M19.79 7.5 A9 9 0 1 1 12 3" stroke="currentColor" '
+    '<path d="M12 3 A9 9 0 1 1 4.206 7.5" stroke="currentColor" '
     'stroke-width="2.2" stroke-linecap="round"/>'
     '<path d="M12 6.6 Q12 12 17.4 12 Q12 12 12 17.4 Q12 12 6.6 12 Q12 12 12 6.6 Z" '
     'fill="currentColor"/>'
@@ -103,6 +112,7 @@ def _overview_panel(
     state: PrimerState,
     per_target: Sequence[tuple[str, bool, TargetSummary]],
     entries: Sequence[ParsedLogLine],
+    names: Mapping[str, str],
     *,
     now: datetime,
     agent_enabled: bool | None,
@@ -113,7 +123,7 @@ def _overview_panel(
     if entries:
         preview = kit.table(
             _LOG_HEADERS,
-            log_rows(entries[:PREVIEW_LOG_ROWS]),
+            log_rows(entries[:PREVIEW_LOG_ROWS], names),
             frozenset(),
         )
     else:
@@ -124,14 +134,16 @@ def _overview_panel(
     )
 
 
-def _log_panel(entries: Sequence[ParsedLogLine], total_lines: int) -> str:
+def _log_panel(
+    entries: Sequence[ParsedLogLine], total_lines: int, names: Mapping[str, str]
+) -> str:
     """Render the Ping Log tab panel, capped at `MAX_LOG_ROWS`."""
     heading = kit.el("h2", "Ping Log")
     if not entries:
         body = kit.empty("No pings recorded yet.")
     else:
         capped = entries[:MAX_LOG_ROWS]
-        body = kit.table(_LOG_HEADERS, log_rows(capped), frozenset())
+        body = kit.table(_LOG_HEADERS, log_rows(capped, names), frozenset())
         if total_lines > MAX_LOG_ROWS:
             body += kit.el(
                 "p",
@@ -144,6 +156,7 @@ def _log_panel(entries: Sequence[ParsedLogLine], total_lines: int) -> str:
 def _sidebar_health(
     per_target: Sequence[tuple[str, bool, TargetSummary]],
     state_dir_label: str,
+    names: Mapping[str, str],
 ) -> str:
     """Render the sidebar health list with one row per target."""
     items = "".join(
@@ -152,7 +165,7 @@ def _sidebar_health(
             kit.el(
                 "div",
                 kit.el("span", "", "dot")
-                + kit.el("span", kit.esc(TARGET_DISPLAY_NAMES[target_id]), "hname")
+                + kit.el("span", kit.esc(names[target_id]), "hname")
                 + kit.el("span", kit.esc(summary.chip_label), "state"),
                 "hhead",
             ),
@@ -180,11 +193,21 @@ def render_status_html(
         enabled = True if tcfg is None else tcfg.enabled
         tstate = state.targets.get(target_id, EMPTY_TARGET_STATE)
         summary = classify_target(
-            tstate, enabled=enabled, now=now, agent_enabled=agent_enabled
+            tstate,
+            enabled=enabled,
+            show_usage=tcfg is not None and tcfg.show_usage,
+            now=now,
+            agent_enabled=agent_enabled,
         )
         per_target.append((target_id, enabled, summary))
 
-    overall = summarize_overall(per_target, agent_enabled=agent_enabled)
+    names = display_names(state)
+    any_usage = config is not None and any(
+        tcfg.show_usage for tcfg in config.targets.values()
+    )
+    overall = summarize_overall(
+        per_target, any_usage=any_usage, agent_enabled=agent_enabled
+    )
     non_empty = [line.strip() for line in log_lines if line.strip()]
     entries = [parse_log_line(line) for line in reversed(non_empty)]
 
@@ -200,12 +223,7 @@ def render_status_html(
         "attention" if overall.chip_class in ("st warn", "st bad") else "none"
     )
     any_log_attention = agent_enabled is not False and any(
-        enabled
-        and (
-            (tstate := state.targets.get(tid, EMPTY_TARGET_STATE)).consecutive_failures
-            > 0
-            or tstate.last_outcome == "signed_out"
-        )
+        enabled and has_ping_trouble(state.targets.get(tid, EMPTY_TARGET_STATE), now)
         for tid, enabled, _summary in per_target
     )
     log_tone: kit.BadgeTone = "attention" if any_log_attention else "none"
@@ -221,17 +239,23 @@ def render_status_html(
     sidebar = (
         '<nav class="side" aria-label="Status sections">'
         + kit.el("h2", "Status")
-        + _sidebar_health(per_target, state_dir_label)
+        + _sidebar_health(per_target, state_dir_label, names)
         + kit.el("h2", "Sections")
         + tabs
         + "</nav>"
     )
     panels = (
         _overview_panel(
-            config, state, per_target, entries, now=now, agent_enabled=agent_enabled
+            config,
+            state,
+            per_target,
+            entries,
+            names,
+            now=now,
+            agent_enabled=agent_enabled,
         )
-        + _log_panel(entries, len(non_empty))
-        + config_panel(config, state_dir_label)
+        + _log_panel(entries, len(non_empty), names)
+        + config_panel(config, state_dir_label, names)
     )
     shell = kit.el(
         "div",
@@ -268,7 +292,8 @@ def write_status_html(
     """Render and atomically write ``status.html`` in *state_dir* at mode ``0600``."""
     log_path = state_dir / LOG_FILENAME
     try:
-        log_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw = read_bytes_nofollow(log_path, max_bytes=LOG_FILE_MAX_BYTES).data
+        log_lines = raw.decode("utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         log_lines = []
     html_text = render_status_html(
@@ -280,4 +305,7 @@ def write_status_html(
         agent_enabled=agent_enabled,
     )
     kit.replace_private(state_dir, STATUS_HTML_FILENAME, html_text)
+    tray_view.write_tray_json(
+        state_dir, config, state, now=now, agent_enabled=agent_enabled
+    )
     return state_dir / STATUS_HTML_FILENAME

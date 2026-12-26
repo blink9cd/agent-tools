@@ -48,6 +48,53 @@ class PairingTest(CliCase):
     def test_no_sign_without_build(self) -> None:
         self._refused("--mode", "version", "--no-sign", said="--sign")
 
+    def test_portable_flags_without_build(self) -> None:
+        self._refused(
+            "--mode",
+            "version",
+            "--portable-formula",
+            "agent-tools",
+            said="--portable-formula",
+        )
+        self.kit.err.truncate(0)
+        self.kit.err.seek(0)
+        self._refused(
+            "--mode", "version", "--secure-timestamp", said="--secure-timestamp"
+        )
+        self.kit.err.truncate(0)
+        self.kit.err.seek(0)
+        self._refused(
+            "--mode",
+            "version",
+            "--notarize-profile",
+            "prof",
+            said="--notarize-profile",
+        )
+
+    def test_notarize_profile_requires_sign_and_secure_timestamp(self) -> None:
+        self._refused(
+            "--mode",
+            "build",
+            "--out-dir",
+            str(self.kit.home / "out"),
+            "--no-sign",
+            "--secure-timestamp",
+            "--notarize-profile",
+            "prof",
+            said="--notarize-profile",
+        )
+        self.kit.err.truncate(0)
+        self.kit.err.seek(0)
+        self._refused(
+            "--mode",
+            "build",
+            "--out-dir",
+            str(self.kit.home / "out"),
+            "--notarize-profile",
+            "prof",
+            said="--notarize-profile",
+        )
+
     def test_build_needs_out_dir(self) -> None:
         self._refused("--mode", "build", said="--mode build needs --out-dir")
 
@@ -82,6 +129,44 @@ class VersionAndBuildTest(CliCase):
             self.assertEqual(self.run_main("--mode", "version"), 0)
         self.assertEqual(shown.getvalue().strip(), self.kit.layout.version)
 
+    def test_build_portable_notarized_dispatches_options(self) -> None:
+        out = self.kit.home / "portable-out"
+        with mock.patch("uwp_bundle.run_build", return_value=0) as mocked:
+            rc = self.run_main(
+                "--mode",
+                "build",
+                "--out-dir",
+                str(out),
+                "--portable-formula",
+                "agent-tools",
+                "--secure-timestamp",
+                "--notarize-profile",
+                "release-profile",
+            )
+        self.assertEqual(rc, 0)
+        mocked.assert_called_once()
+        self.assertEqual(mocked.call_args.kwargs["portable_formula"], "agent-tools")
+        self.assertTrue(mocked.call_args.kwargs["secure_timestamp"])
+        self.assertEqual(mocked.call_args.kwargs["notarize_profile"], "release-profile")
+
+    def test_signing_config_is_for_build_only(self) -> None:
+        self.assertEqual(
+            self.run_main("--mode", "version", "--signing-config", "release.toml"), 2
+        )
+
+    @unittest.skipIf(
+        sys.platform == "win32", "building a macOS .app bundle needs POSIX"
+    )
+    def test_signing_config_names_the_identity_the_build_signs_with(self) -> None:
+        self.kit.write_identity()
+        release = self.kit.home / "release-signing.toml"
+        release.write_bytes(b'identity = "Example Release Identity"\n')
+        out = str(self.kit.home / "release-out")
+        argv = ["--mode", "build", "--out-dir", out, "--signing-config", str(release)]
+        self.assertEqual(self.run_main(*argv), 0, self.kit.err.getvalue())
+        (sign,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        self.assertIn("Example Release Identity", sign)
+
     @unittest.skipIf(
         sys.platform == "win32", "building a macOS .app bundle needs POSIX"
     )
@@ -103,6 +188,10 @@ class VersionAndBuildTest(CliCase):
         self.assertFalse([c for c in self.kit.tools.calls if c[0] == "codesign"])
 
     def test_refused_build_is_exit_2(self) -> None:
+        self.kit.paths.signing_config.parent.mkdir(parents=True, exist_ok=True)
+        self.kit.paths.signing_config.write_text(
+            "not toml = [\n", encoding="utf-8", newline="\n"
+        )
         self.assertEqual(
             self.run_main("--mode", "build", "--out-dir", str(self.kit.home), "--sign"),
             2,

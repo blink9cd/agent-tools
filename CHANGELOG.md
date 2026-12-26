@@ -2,6 +2,62 @@
 
 Notable changes to this project, newest first.
 
+## 0.8.0 - 2026-12-26
+
+### Added
+
+- `usage_window_primer_menubar`: in-app **Doctor / Preflight** and **Edit Settings** windows
+  with save-time validation, atomic delta saves, CLI path detection, and scheduler lifecycle
+  controls, plus a public README screenshot (`docs/primer-tray.webp`).
+
+- `usage_window_primer`: reads and shows each target's remaining usage apart from sending
+  pings, with `--mode set-target --show-usage on|off` and a `show_usage` config setting. A
+  config without it shows usage for the targets it pings. Claude usage is included, and a
+  signed-out CLI is named as such.
+- `usage_window_primer_menubar`: separate SHOW USAGE and SEND PINGS switches.
+- `usage_window_primer`: `timed_out`, a ping outcome and usage status of its own, with
+  `slow_since` and `slow_counted_from` times in `state.json`. An older state file still loads.
+- `usage_window_primer`: `--mode tick --report-skip` exits 3 when another tick is running. The
+  tray's Ping Now uses it to say that a check is already running.
+
+### Changed
+
+- `usage_window_primer_menubar`: usage is shown in one group per target with aligned columns,
+  and the Schedule row is now Checks.
+- Antigravity's non-Gemini quota is named after the models Antigravity lists, for example
+  `Antigravity Claude`, instead of `Gemini 3P`. Its target ID is still `agy_3p`.
+- `usage_window_primer` and `usage_window_primer_menubar`: a slow answer is no longer shown as a
+  failure. It stays quiet until it has lasted an hour or 12 pings in a row have not got through.
+  A failure, a sign-out, or a weekly pause recorded before it keeps showing. Hours the machine
+  spent asleep do not count, and the ages shown stay the true ones.
+- `usage_window_primer`: `status.html` marks a weekly pause whose checks have been slow for an
+  hour as `Guarded, slow`.
+- `usage_window_primer`: the notification after 12 tries says that no ping has got through, which
+  is true of failed and slow pings alike.
+- `usage_window_primer`: usage reads and sign-in checks may take 120 seconds, up from 30.
+- `usage_window_primer_menubar`: Ping Now may take 20 minutes, enough for the slowest tick.
+
+### Fixed
+
+- `usage_window_primer`: a tick started while another was running, as by Ping Now, could erase
+  the ping the other had just recorded, so the next tick sent it again. The second now skips,
+  and exits with the verdict already recorded, that of a sign-in check which failed included.
+- `usage_window_primer`: signing in again, or the weekly quota coming back, ends the pause even
+  when the first ping after it is slow. The notification that pings resumed is then sent at
+  once and says so.
+- `usage_window_primer_menubar`: the line saying that a check is already running is shown under
+  Ping Now, and goes when that check ends.
+- `usage_window_primer`: a read that finds the weekly quota at its floor ends a run of failures,
+  and a run that ends without a ping is no longer announced as a ping that got through.
+- `usage_window_primer`: a usage status written by a later version reads as failed instead of
+  making the whole state file unreadable.
+- `usage_window_primer`: a tick that finds the window already open ends a run of failures, which
+  before could outlast the failures by hours.
+- `usage_window_primer`: an integer too large for a float in the usage output, the config, or
+  the state no longer ends a tick.
+- `usage_window_primer_menubar`: saving the settings window no longer undoes a switch changed
+  in the menu while it was open.
+
 ## 0.7.0 - 2026-12-17
 
 ### Added
