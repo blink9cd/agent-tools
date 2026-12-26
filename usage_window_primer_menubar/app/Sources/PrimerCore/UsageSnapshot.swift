@@ -196,3 +196,20 @@ private func isValidUsageLabel(_ text: String) -> Bool {
   guard text.first != " ", text.last != " ", !text.contains("  ") else { return false }
   return text.unicodeScalars.allSatisfy { !$0.properties.isWhitespace || $0 == " " }
 }
+
+/// Parse an optional ISO 8601 string into absent, valid, or failed (`nil`).
+func parseOptionalDate(_ text: String?) -> Date?? {
+  guard let text else { return .some(nil) }
+  guard let date = ISOInstant.instant(text),
+    ISOInstant.supportedRange.contains(date)
+  else {
+    return nil
+  }
+  return .some(date)
+}
+
+/// Return whether an optional quota fraction is nil or a finite value in `0.0...1.0`.
+func isValidQuotaFraction(_ value: Double?) -> Bool {
+  guard let value else { return true }
+  return value.isFinite && value >= 0.0 && value <= 1.0
+}

@@ -114,9 +114,9 @@ enum LocalRecovery {
       return .failure(.beforeRename(posixReason(errno)))
     }
     let writeResult = writeAll(descriptor, data: data)
-    let chmodStatus = fchmod(descriptor, 0o600)
-    let syncStatus = fsync(descriptor)
-    let closeStatus = close(descriptor)
+    let chmodErrno: Int32 = fchmod(descriptor, 0o600) == 0 ? 0 : errno
+    let syncErrno: Int32 = fsync(descriptor) == 0 ? 0 : errno
+    let closeErrno: Int32 = close(descriptor) == 0 ? 0 : errno
     guard case .success = writeResult else {
       let reason: String
       if case .failure(let error) = writeResult {
@@ -127,10 +127,9 @@ enum LocalRecovery {
       unlink(tempPath)
       return .failure(.beforeRename(reason))
     }
-    guard chmodStatus == 0, syncStatus == 0, closeStatus == 0 else {
-      let reason = posixReason(errno)
+    if let failedErrno = [chmodErrno, syncErrno, closeErrno].first(where: { $0 != 0 }) {
       unlink(tempPath)
-      return .failure(.beforeRename(reason))
+      return .failure(.beforeRename(posixReason(failedErrno)))
     }
     guard rename(tempPath, path) == 0 else {
       let reason = posixReason(errno)
@@ -222,15 +221,7 @@ enum LocalRecovery {
       return .failure("could not allocate backup name for \(fileName)")
     }
     if linkat(AT_FDCWD, path, AT_FDCWD, aside, 0) == 0 {
-      switch writePrivateAtomicDetailed(data, to: path) {
-      case .success:
-        return .success((aside as NSString).lastPathComponent)
-      case .failure(.beforeRename(let reason)):
-        unlink(aside)
-        return .failure(LocalRecoveryError(reason))
-      case .failure(.afterRename(let reason)):
-        return .failure(LocalRecoveryError(reason))
-      }
+      return writeWithBackup(data, to: path, aside: aside, dir: dir, restoreOnFailure: false)
     }
     var recheck = stat()
     guard lstat(path, &recheck) == 0, (recheck.st_mode & S_IFMT) != S_IFLNK else {
@@ -240,18 +231,30 @@ enum LocalRecovery {
       return .failure("cannot move \(fileName) aside: \(posixReason(errno))")
     }
     _ = fsyncDirectory(dir)
+    return writeWithBackup(data, to: path, aside: aside, dir: dir, restoreOnFailure: true)
+  }
+
+  private static func writeWithBackup(
+    _ data: Data, to path: String, aside: String, dir: String, restoreOnFailure: Bool
+  ) -> Result<String, LocalRecoveryError> {
     switch writePrivateAtomicDetailed(data, to: path) {
     case .success:
       return .success((aside as NSString).lastPathComponent)
     case .failure(.beforeRename(let reason)):
-      _ = rename(aside, path)
-      _ = fsyncDirectory(dir)
+      if restoreOnFailure {
+        _ = rename(aside, path)
+        _ = fsyncDirectory(dir)
+      } else {
+        unlink(aside)
+      }
       return .failure(LocalRecoveryError(reason))
     case .failure(.afterRename(let reason)):
       return .failure(LocalRecoveryError(reason))
     }
   }
+}
 
+extension LocalRecovery {
   /// Search `PATH` and standard macOS locations for an executable named `name`.
   static func discoverExecutable(_ name: String) -> String? {
     discoverExecutable(
@@ -299,7 +302,7 @@ enum LocalRecovery {
       forResource: HomebrewRuntimeSpec.resourceName, withExtension: nil),
       case .data(let data) = LocalFileReader.read(
         bundledURL.path, limit: HomebrewRuntimeSpec.maxBytes),
-      case .success(let spec) = HomebrewRuntimeSpec.decode(data)
+      case .success(let runtimeSpec) = HomebrewRuntimeSpec.decode(data)
     {
       let probes = HomebrewProbes(
         isDirectory: { path in
@@ -310,7 +313,7 @@ enum LocalRecovery {
         fileExists: { isRegularFile($0) },
         isExecutable: { isRegularExecutable($0) })
       if case .success(let resolved) = HomebrewRuntime.resolve(
-        spec,
+        runtimeSpec,
         roots: HomebrewRuntime.defaultRoots,
         inheritedPath: ProcessInfo.processInfo.environment["PATH"],
         probes: probes),

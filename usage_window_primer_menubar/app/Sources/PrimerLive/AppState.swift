@@ -88,10 +88,9 @@ public final class AppState: ObservableObject {
   /// Derived menu model redrawn on every state, config, switch, or clock change.
   @Published private(set) var menu: PrimerCore.Menu
   /// Whether `Ping Now` is currently running.
-  @Published private(set) var pingInFlight = false
-  /// Why the last `Ping Now` failed, cleared on the next attempt, or that it was skipped,
-  /// cleared once no check is running.
-  @Published private(set) var pingFailure: String?
+  @Published var pingInFlight = false
+  /// Why the last `Ping Now` failed or was skipped.
+  @Published var pingFailure: String?
   /// Whether `state.json` is being moved aside.
   @Published var setAsideInFlight = false
   /// Why `state.json` was not moved aside, until the file changes or another button is used.
@@ -111,7 +110,7 @@ public final class AppState: ObservableObject {
   /// Failure lines keyed by switch identifier.
   @Published var failures: [String: String] = [:]
   /// Last-read launchd disabled override table.
-  @Published private(set) var disabled: [String: Bool] = [:]
+  @Published var disabled: [String: Bool] = [:]
   /// Whether an in-app Doctor preflight run is currently in flight.
   @Published var doctorInFlight = false
   /// Latest structured Doctor report, if available.
@@ -366,33 +365,6 @@ public final class AppState: ObservableObject {
   /// Open the primer log file via `MenuActions.open` (`PageOpenRoute.external`).
   func openLog() {
     seams.openPath(logFilePath)
-  }
-
-  /// Trigger an immediate primer tick via `Commands.pingNow`.
-  func pingNow(then finished: (@MainActor () -> Void)? = nil) {
-    guard let loaded, !pingInFlight else { return }
-    pingInFlight = true
-    pingFailure = nil
-    redraw()
-    seams.runner.run(Commands.pingNow(loaded)) { [weak self] outcome in
-      guard let self else { return }
-      pingInFlight = false
-      pingFailure = Commands.pingNote(for: outcome)
-      // Not `reload`: a check that has just ended must not take the answer to this press away.
-      redraw()
-      finished?()
-    }
-  }
-
-  /// Refresh launchd override state via `launchctl print-disabled`.
-  func refreshSwitches(then finished: (@MainActor () -> Void)? = nil) {
-    seams.runner.run(LaunchdOverrides.command(uid: seams.uid)) { [weak self] outcome in
-      if case .exited(code: 0, output: let output, errorTail: _) = outcome {
-        self?.disabled = LaunchdOverrides.parse(output)
-        self?.reload()
-      }
-      finished?()
-    }
   }
 
   /// The menu for `read`, dropping from `acknowledgments` whatever it shows to be over.

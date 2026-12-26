@@ -1,4 +1,4 @@
-"""Wave 2 regression tests for headless streams, launchctl enable, and agy confirm (AGT-07..09)."""
+"""Regression tests for headless streams, launchctl enable, and agy confirm."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _fake_stat(
 
 
 class Agt07HeadlessStreamsGuardTest(unittest.TestCase):
-    """AGT-07: headless streams validate state_dir first, guard links, and rotate logs."""
+    """Headless streams validate state_dir first, guard links, and rotate logs."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -305,7 +305,7 @@ class Agt07HeadlessStreamsGuardTest(unittest.TestCase):
 
 
 class Agt08LaunchAgentEnableTest(unittest.TestCase):
-    """AGT-08: install_agent runs launchctl enable before bootstrap."""
+    """install_agent runs launchctl enable before bootstrap."""
 
     def test_install_agent_enables_before_bootstrap(self) -> None:
         ok: RunResult = (0, "", "")
@@ -353,7 +353,7 @@ class Agt08LaunchAgentEnableTest(unittest.TestCase):
 
 
 class Agt09ConfirmedSnapshotUsageTest(unittest.TestCase):
-    """AGT-09: run_targets_tick records post-ping confirm snapshot into usage."""
+    """run_targets_tick records post-ping confirm snapshot into usage."""
 
     def test_agy_ping_records_post_ping_confirm_snapshot_into_usage(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

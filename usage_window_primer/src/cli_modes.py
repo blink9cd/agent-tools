@@ -213,10 +213,17 @@ def execute_doctor(
     euid: Callable[[], int],
     out: TextIO,
     now: datetime | None = None,
+    awake_since: datetime | None = None,
 ) -> int:
     """Run preflight doctor checks and print table or JSON output."""
     report = collect_doctor_report(
-        state_dir, backend, platform=platform, posix=posix, euid=euid, now=now
+        state_dir,
+        backend,
+        platform=platform,
+        posix=posix,
+        euid=euid,
+        now=now,
+        awake_since=awake_since,
     )
     text = format_doctor_json(report) if fmt == "json" else format_doctor_table(report)
     print(text, end="", file=out)

@@ -140,58 +140,22 @@ extension AppState {
   /// Repair or recreate the tray's own `settings.json` in-app, auto-discovering scripts and
   /// Python first and falling back to file pickers if needed.
   func repairTraySettings(then finished: (@MainActor () -> Void)? = nil) {
+    guard let scripts = resolveRepairScripts(), let python = resolveRepairPython() else {
+      return
+    }
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let discoveredScripts = LocalRecovery.discoverPrimerScripts()
-    let primerScript: String
-    let menubarScript: String
-    if let discoveredScripts {
-      primerScript = discoveredScripts.primerScript
-      menubarScript = discoveredScripts.menubar
-    } else if let pickedPrimer = seams.pickFile("Locate usage_window_primer.py") {
-      guard LocalRecovery.isRegularFile(pickedPrimer) else {
-        doctorActionError = "Selected usage_window_primer.py is not a regular file."
-        return
-      }
-      primerScript = pickedPrimer
-      if let sibling = LocalRecovery.menubarSibling(forPrimerScript: pickedPrimer) {
-        menubarScript = sibling
-      } else if let pickedMenubar = seams.pickFile("Locate menubar.py") {
-        guard LocalRecovery.isRegularFile(pickedMenubar) else {
-          doctorActionError = "Selected menubar.py is not a regular file."
-          return
-        }
-        menubarScript = pickedMenubar
-      } else {
-        doctorActionError = "Tray settings repair canceled: menubar.py was not selected."
-        return
-      }
-    } else {
-      doctorActionError =
-        "Tray settings repair canceled: usage_window_primer.py was not selected."
-      return
-    }
-    let python: String
-    if let discoveredPython = seams.findExecutable("python3") {
-      python = discoveredPython
-    } else if let pickedPython = seams.pickFile("Locate the python3 executable") {
-      guard LocalRecovery.isRegularExecutable(pickedPython) else {
-        doctorActionError = "Selected python3 is not an executable regular file."
-        return
-      }
-      python = pickedPython
-    } else {
-      doctorActionError = "Tray settings repair canceled: python3 was not found."
-      return
-    }
-    switch Settings.repaired(
-      python: python, menubar: menubarScript, primerScript: primerScript, home: home.path)
-    {
+    let repairedResult = Settings.repaired(
+      python: python,
+      menubar: scripts.menubar,
+      primerScript: scripts.primer,
+      home: home.path)
+    switch repairedResult {
     case .failure(let problem):
       doctorActionError = problem.text
     case .success(let repaired):
-      switch LocalRecovery.repairSettingsFile(
+      let writeResult = LocalRecovery.repairSettingsFile(
         path: seams.settingsPath, settings: repaired, now: seams.today())
-      {
+      switch writeResult {
       case .failure(let error):
         doctorActionError = "Could not write settings.json: \(error.message)"
       case .success:
@@ -201,6 +165,75 @@ extension AppState {
         refreshSwitches()
         finished?()
       }
+    }
+  }
+
+  private func resolveRepairScripts() -> (primer: String, menubar: String)? {
+    if let discovered = LocalRecovery.discoverPrimerScripts() {
+      return (primer: discovered.primerScript, menubar: discovered.menubar)
+    }
+    guard let pickedPrimer = seams.pickFile("Locate usage_window_primer.py") else {
+      doctorActionError =
+        "Tray settings repair canceled: usage_window_primer.py was not selected."
+      return nil
+    }
+    guard LocalRecovery.isRegularFile(pickedPrimer) else {
+      doctorActionError = "Selected usage_window_primer.py is not a regular file."
+      return nil
+    }
+    if let sibling = LocalRecovery.menubarSibling(forPrimerScript: pickedPrimer) {
+      return (primer: pickedPrimer, menubar: sibling)
+    }
+    guard let pickedMenubar = seams.pickFile("Locate menubar.py") else {
+      doctorActionError = "Tray settings repair canceled: menubar.py was not selected."
+      return nil
+    }
+    guard LocalRecovery.isRegularFile(pickedMenubar) else {
+      doctorActionError = "Selected menubar.py is not a regular file."
+      return nil
+    }
+    return (primer: pickedPrimer, menubar: pickedMenubar)
+  }
+
+  private func resolveRepairPython() -> String? {
+    if let discovered = seams.findExecutable("python3") {
+      return discovered
+    }
+    guard let picked = seams.pickFile("Locate the python3 executable") else {
+      doctorActionError = "Tray settings repair canceled: python3 was not found."
+      return nil
+    }
+    guard LocalRecovery.isRegularExecutable(picked) else {
+      doctorActionError = "Selected python3 is not an executable regular file."
+      return nil
+    }
+    return picked
+  }
+
+  /// Trigger an immediate primer tick via `Commands.pingNow`.
+  func pingNow(then finished: (@MainActor () -> Void)? = nil) {
+    guard let loaded, !pingInFlight else { return }
+    pingInFlight = true
+    pingFailure = nil
+    redraw()
+    seams.runner.run(Commands.pingNow(loaded)) { [weak self] outcome in
+      guard let self else { return }
+      pingInFlight = false
+      pingFailure = Commands.pingNote(for: outcome)
+      // Not `reload`: a check that has just ended must not take the answer to this press away.
+      redraw()
+      finished?()
+    }
+  }
+
+  /// Refresh launchd override state via `launchctl print-disabled`.
+  func refreshSwitches(then finished: (@MainActor () -> Void)? = nil) {
+    seams.runner.run(LaunchdOverrides.command(uid: seams.uid)) { [weak self] outcome in
+      if case .exited(code: 0, output: let output, errorTail: _) = outcome {
+        self?.disabled = LaunchdOverrides.parse(output)
+        self?.reload()
+      }
+      finished?()
     }
   }
 }

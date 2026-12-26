@@ -216,17 +216,21 @@ public struct DoctorWindowView: View {
     case DoctorActionID.openStateDir:
       state.openStateFolder()
     case DoctorActionID.pingNow:
-      let appState = state
-      appState.doctorActionError = nil
-      appState.pingNow { [weak appState] in
-        guard let appState else { return }
-        if let failure = appState.pingFailure {
-          appState.doctorActionError = failure
-        }
-        appState.runDoctor()
-      }
+      runPingNowFromDoctor()
     default:
       break
+    }
+  }
+
+  private func runPingNowFromDoctor() {
+    let appState = state
+    appState.doctorActionError = nil
+    appState.pingNow { [weak appState] in
+      guard let appState else { return }
+      if let failure = appState.pingFailure {
+        appState.doctorActionError = failure
+      }
+      appState.runDoctor()
     }
   }
 

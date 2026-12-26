@@ -425,14 +425,14 @@ class RemoteSessionReviverInstallTest(unittest.TestCase):
         self.assertEqual(code_wr, rsr.EXIT_USAGE)
         self.assertIn("could not install", err_wr)
 
-    def test_wave2_c1_surrogate_reparse_and_size_cap_guards(self) -> None:
-        # AGT-11: Unicode C1 control char and lone surrogate rejected in path text.
+    def test_c1_surrogate_reparse_and_size_cap_guards(self) -> None:
+        # Unicode C1 control char and lone surrogate are rejected in path text.
         self.assertIsNotNone(rsr._check_path_text("--target-dir", Path("bad\x85path")))
         self.assertIsNotNone(
             rsr._check_path_text("--target-dir", Path("bad\ud800path"))
         )
 
-        # AGT-11: reparse point at source, destination, and target ancestor refused.
+        # Reparse point at source, destination, and target ancestor is refused.
         reparse = mock.MagicMock()
         reparse.st_mode = 0o100600
         reparse.st_file_attributes = 0x400
@@ -453,7 +453,7 @@ class RemoteSessionReviverInstallTest(unittest.TestCase):
         assert anc_err is not None
         self.assertIn("symlink", anc_err.lower())
 
-        # AGT-11: oversized source / destination refused by byte cap.
+        # Oversized source or destination is refused by byte cap.
         oversized = self.root / "big.md"
         oversized.write_bytes(b"a" * (1024 * 1024 + 1))
         big_src, big_src_err = rsr._read_source(oversized)
@@ -479,6 +479,13 @@ class RemoteSessionReviverInstallTest(unittest.TestCase):
             )
             self.assertEqual(code, rsr.EXIT_USAGE)
             self.assertIn("ERROR:", err)
+
+    def test_relative_walk_root_resolves_var_alias_beside_tmp(self) -> None:
+        base, parts = rsr._relative_walk_root(
+            Path("/var/folders/example/skill"), self.home
+        )
+        self.assertEqual(base, Path("/var").resolve())
+        self.assertEqual(parts, ("folders", "example", "skill"))
 
 
 if __name__ == "__main__":

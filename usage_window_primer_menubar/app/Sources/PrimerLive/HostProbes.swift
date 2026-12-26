@@ -92,6 +92,30 @@ enum TickLock {
       return .failure("state directory is not a real directory")
     }
     let path = (stateDir as NSString).appendingPathComponent(fileName)
+    let openResult = openLockDescriptor(at: path)
+    let descriptor: Int32
+    switch openResult {
+    case .failure(let error):
+      return .failure(error)
+    case .success(let openedFD):
+      descriptor = openedFD
+    }
+    defer { close(descriptor) }
+    guard fchmod(descriptor, 0o600) == 0 else {
+      let code = errno
+      return .failure("cannot lock \(fileName): \(String(cString: strerror(code)))")
+    }
+    if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+      let code = errno
+      if code == EWOULDBLOCK {
+        return .failure(LocalRecoveryError(Commands.skippedNote))
+      }
+      return .failure("cannot lock \(fileName): \(String(cString: strerror(code)))")
+    }
+    return body()
+  }
+
+  private static func openLockDescriptor(at path: String) -> Result<Int32, LocalRecoveryError> {
     var before = stat()
     let hasExisting = lstat(path, &before) == 0
     if hasExisting {
@@ -109,29 +133,19 @@ enum TickLock {
       let code = errno
       return .failure("cannot lock \(fileName): \(String(cString: strerror(code)))")
     }
-    defer { close(descriptor) }
     var opened = stat()
     guard fstat(descriptor, &opened) == 0,
       (opened.st_mode & S_IFMT) == S_IFREG
     else {
+      close(descriptor)
       return .failure("cannot lock \(fileName): not a regular file")
     }
     if hasExisting,
       opened.st_dev != before.st_dev || opened.st_ino != before.st_ino
     {
+      close(descriptor)
       return .failure("cannot lock \(fileName): replaced between check and open")
     }
-    guard fchmod(descriptor, 0o600) == 0 else {
-      let code = errno
-      return .failure("cannot lock \(fileName): \(String(cString: strerror(code)))")
-    }
-    if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
-      let code = errno
-      if code == EWOULDBLOCK {
-        return .failure(LocalRecoveryError(Commands.skippedNote))
-      }
-      return .failure("cannot lock \(fileName): \(String(cString: strerror(code)))")
-    }
-    return body()
+    return .success(descriptor)
   }
 }

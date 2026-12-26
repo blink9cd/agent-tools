@@ -252,6 +252,46 @@ class GapRuleTest(unittest.TestCase):
         self.assertIsNotNone(after.targets["claude"].slow_counted_from)
         self.assertIsNone(after.targets["agy_3p"].slow_counted_from)
 
+    def test_doctor_does_not_flag_slow_overdue_right_after_sleep_gap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            state_dir.mkdir(mode=PRIVATE_DIR_MODE)
+            claude_bin = root / "claude"
+            claude_bin.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
+            claude_bin.chmod(0o700)
+            save_config(
+                state_dir,
+                make_config(
+                    poll_minutes=_POLL_MINUTES,
+                    enabled=("claude",),
+                    claude_path=str(claude_bin),
+                ),
+            )
+            save_state(state_dir, make_state(claude=_slow_target()))
+            seams, _r, out, _e = make_seams(
+                root,
+                {
+                    ("/usr/bin/id", "-u"): [(0, "501\n", "")],
+                    ("/bin/launchctl", "print"): [(0, "state = running\n", "")],
+                },
+                claude=str(claude_bin),
+                awake_since=FIXED_NOW,
+            )
+            code = main(
+                [
+                    "--mode",
+                    "doctor",
+                    "--state-dir",
+                    str(state_dir),
+                    "--format",
+                    "json",
+                ],
+                seams=seams,
+            )
+            self.assertEqual(code, EXIT_OK)
+            self.assertNotIn("overdue", out.getvalue())
+
     def test_the_tray_counts_by_the_same_numbers(self) -> None:
         source = _GAP_SWIFT.read_text(encoding="utf-8")
         for name, expected in (

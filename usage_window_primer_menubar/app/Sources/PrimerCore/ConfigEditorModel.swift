@@ -194,6 +194,10 @@ public struct ConfigDraft: Equatable, Sendable {
       errors.append("\(target.label): weekly floor must be a number in [0, 100).")
     }
 
+    validateBinaryPath(target, into: &errors)
+  }
+
+  private func validateBinaryPath(_ target: TargetDraft, into errors: inout [String]) {
     let binaryTrimmed = target.binaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
     if Self.hasControlChar(target.binaryPath) {
       errors.append("\(target.label): CLI path contains an invalid control character.")

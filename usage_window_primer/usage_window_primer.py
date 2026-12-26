@@ -321,6 +321,7 @@ def run_doctor(args: argparse.Namespace, seams: BoundSeams) -> int:
         euid=seams.euid,
         out=seams.out,
         now=seams.now(),
+        awake_since=seams.awake_since(),
     )
 
 

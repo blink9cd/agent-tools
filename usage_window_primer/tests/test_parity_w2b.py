@@ -1,4 +1,4 @@
-"""Wave 2B GUI/CLI parity regression tests (AGT-P02 through AGT-P11)."""
+"""GUI and CLI parity regression tests for doctor, status HTML, and retry usage."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ class _StaticBackend:
 
 
 class DoctorParityTest(unittest.TestCase):
-    """AGT-P02 & AGT-P08: structured action_id, no CLI/Claude prose, target health checks."""
+    """Structured action_id, GUI-neutral wording, and target health checks."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -197,7 +197,7 @@ class DoctorParityTest(unittest.TestCase):
 
 
 class StatusHtmlAndBinaryPathTest(unittest.TestCase):
-    """AGT-P03, AGT-P06, AGT-P07, AGT-P11 status HTML and binary_path parity."""
+    """Status HTML and binary_path parity across targets."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -406,7 +406,7 @@ class StatusHtmlAndBinaryPathTest(unittest.TestCase):
 
 
 class RetryUsageAndAlertTest(unittest.TestCase):
-    """AGT-P10: --retry-usage bypasses throttle after failed/timed_out; neutral sign-in hint."""
+    """--retry-usage bypasses throttle after failed or timed_out; neutral sign-in hint."""
 
     def test_retry_usage_bypasses_throttle_only_for_errors(self) -> None:
         recent = FIXED_NOW - timedelta(minutes=2)

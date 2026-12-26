@@ -358,7 +358,6 @@ private struct RawTargetState: Decodable {
   let slowSince: String?
   let slowCountedFrom: String?
   let failingSince: String?
-
   private enum CodingKeys: String, CodingKey {
     case windowEndsAt = "window_ends_at"
     case windowEndSource = "window_end_source"
@@ -383,20 +382,4 @@ extension StateLoad<PrimerStateSnapshot> {
     guard case .loaded(let snapshot) = self else { return .empty }
     return snapshot.targets[targetID] ?? .empty
   }
-}
-
-/// Parse an optional ISO 8601 string: `.some(nil)` when absent, `.some(date)` when valid,
-/// `nil` when a non-nil string fails to parse.
-func parseOptionalDate(_ text: String?) -> Date?? {
-  guard let text else { return .some(nil) }
-  guard let date = ISOInstant.instant(text), ISOInstant.supportedRange.contains(date) else {
-    return nil
-  }
-  return .some(date)
-}
-
-/// Return whether an optional quota fraction is nil or a finite value in `0.0...1.0`.
-func isValidQuotaFraction(_ value: Double?) -> Bool {
-  guard let value else { return true }
-  return value.isFinite && value >= 0.0 && value <= 1.0
 }

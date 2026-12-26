@@ -2,6 +2,20 @@
 
 Notable changes to this project, newest first.
 
+## 0.8.1 - 2026-12-26
+
+### Fixed
+
+- `usage_window_primer`: `--mode doctor` now applies `count_after_gap` using the system
+  wake time so slowness is not flagged as overdue right after sleep.
+- `remote_session_reviver`: `_relative_walk_root` resolves the macOS `/var` symlink alias
+  alongside `/tmp`.
+- `usage_window_primer_menubar`: refactored `repairTraySettings` to satisfy SwiftLint
+  complexity, length, and brace rules, and captured `errno` immediately after each failing
+  POSIX syscall in `LocalRecovery.writePrivateAtomicDetailed`.
+- Cleaned internal tags from test docstrings, wrapped the vendored `.swiftlint.yml` lines,
+  and removed a dead checklist link in the exported `agent_scheduler` doc.
+
 ## 0.8.0 - 2026-12-26
 
 ### Added
@@ -9,7 +23,6 @@ Notable changes to this project, newest first.
 - `usage_window_primer_menubar`: in-app **Doctor / Preflight** and **Edit Settings** windows
   with save-time validation, atomic delta saves, CLI path detection, and scheduler lifecycle
   controls, plus a public README screenshot (`docs/primer-tray.webp`).
-
 - `usage_window_primer`: reads and shows each target's remaining usage apart from sending
   pings, with `--mode set-target --show-usage on|off` and a `show_usage` config setting. A
   config without it shows usage for the targets it pings. Claude usage is included, and a

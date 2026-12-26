@@ -1,4 +1,4 @@
-"""AGT-P01 tests for ``--mode apply-schedule`` preserving per-target config and state."""
+"""Tests for ``--mode apply-schedule`` preserving per-target config and state."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _install_launchd() -> dict[tuple[str, str], list[RunResult]]:
 
 
 class ApplyScheduleTest(unittest.TestCase):
-    """AGT-P01: --mode apply-schedule reloads the scheduler without resetting targets."""
+    """--mode apply-schedule reloads the scheduler without resetting targets."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

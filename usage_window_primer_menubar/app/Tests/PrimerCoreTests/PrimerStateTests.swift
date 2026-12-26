@@ -14,22 +14,22 @@ import Testing
   #expect(ISOInstant.instant("not-a-timestamp") == nil)
   #expect(ISOInstant.instant("2026-06-15T12:00:00") == nil)
 
-  let tz = TimeZone(secondsFromGMT: -5 * 3600) ?? .gmt
-  let local = ISOInstant.userInstant("2026-06-15T07:00:00", timeZone: tz)
+  let timeZone = TimeZone(secondsFromGMT: -5 * 3600) ?? .gmt
+  let local = ISOInstant.userInstant("2026-06-15T07:00:00", timeZone: timeZone)
   #expect(local == whole)
-  #expect(ISOInstant.userInstant("2026-06-15 07:00", timeZone: tz) == whole)
-  let halfSecond = ISOInstant.userInstant("2026-06-15T07:00:00.5", timeZone: tz)
-  let microSecond = ISOInstant.userInstant("2026-06-15T07:00:00.123456", timeZone: tz)
+  #expect(ISOInstant.userInstant("2026-06-15 07:00", timeZone: timeZone) == whole)
+  let halfSecond = ISOInstant.userInstant("2026-06-15T07:00:00.5", timeZone: timeZone)
+  let microSecond = ISOInstant.userInstant("2026-06-15T07:00:00.123456", timeZone: timeZone)
   #expect(halfSecond != nil && whole != nil)
   if let whole, let halfSecond {
     #expect(abs(halfSecond.timeIntervalSince(whole) - 0.5) < 0.001)
   }
   #expect(microSecond != nil)
-  #expect(ISOInstant.userInstant("2026-06-15 07:00:00.25", timeZone: tz) != nil)
-  #expect(ISOInstant.userInstant("2026-06-15T07:00:00.1234567", timeZone: tz) == nil)
-  #expect(ISOInstant.userInstant("2026-06-15", timeZone: tz) != nil)
-  #expect(ISOInstant.userInstant("2026-02-30T12:00:00", timeZone: tz) == nil)
-  #expect(ISOInstant.userInstant("0001-01-01T00:00:00Z", timeZone: tz) == nil)
+  #expect(ISOInstant.userInstant("2026-06-15 07:00:00.25", timeZone: timeZone) != nil)
+  #expect(ISOInstant.userInstant("2026-06-15T07:00:00.1234567", timeZone: timeZone) == nil)
+  #expect(ISOInstant.userInstant("2026-06-15", timeZone: timeZone) != nil)
+  #expect(ISOInstant.userInstant("2026-02-30T12:00:00", timeZone: timeZone) == nil)
+  #expect(ISOInstant.userInstant("0001-01-01T00:00:00Z", timeZone: timeZone) == nil)
 }
 
 @Test func stateSnapshotDecodesV2MultiTargetDocument() {

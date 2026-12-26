@@ -1,4 +1,4 @@
-"""Wave 2 regression tests for usage_window_primer (AGT-01 through AGT-06)."""
+"""Security and hardening regression tests for usage_window_primer."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _fake_stat(
 
 
 class Agt01TickLockTest(unittest.TestCase):
-    """AGT-01: tick_lock refuses symlinks/reparse points, swaps, and tightens mode."""
+    """tick_lock refuses symlinks, reparse points, and swaps, and tightens mode."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -196,7 +196,7 @@ class Agt01TickLockTest(unittest.TestCase):
 
 
 class Agt02ConfigEditorRecursionTest(unittest.TestCase):
-    """AGT-02: --config-json catches RecursionError on deeply nested JSON."""
+    """--config-json catches RecursionError on deeply nested JSON."""
 
     def test_deeply_nested_config_json_returns_usage_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -223,7 +223,7 @@ class Agt02ConfigEditorRecursionTest(unittest.TestCase):
 
 
 class Agt03TrayBundleIdTest(unittest.TestCase):
-    """AGT-03: read_tray_bundle_ids uses nofollow, catches RecursionError, validates id."""
+    """read_tray_bundle_ids uses nofollow, catches RecursionError, and validates id."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -277,7 +277,7 @@ class Agt03TrayBundleIdTest(unittest.TestCase):
 
 
 class Agt04ParseUserDatetimeMarginTest(unittest.TestCase):
-    """AGT-04: parse_user_datetime enforces the same 2-day margin as from_utc_iso."""
+    """parse_user_datetime enforces the same 2-day margin as from_utc_iso."""
 
     def test_rejects_timestamps_within_two_days_of_limits(self) -> None:
         for edge in (
@@ -290,7 +290,7 @@ class Agt04ParseUserDatetimeMarginTest(unittest.TestCase):
 
 
 class Agt05BoundedNofollowReadsTest(unittest.TestCase):
-    """AGT-05: config.json, state.json, and log reads refuse links and enforce byte caps."""
+    """config.json, state.json, and log reads refuse links and enforce byte caps."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -369,7 +369,7 @@ class Agt05BoundedNofollowReadsTest(unittest.TestCase):
 
 
 class Agt06AwakeSinceCtypesTest(unittest.TestCase):
-    """AGT-06: libc.sysctlbyname configures explicit argtypes and restype."""
+    """libc.sysctlbyname configures explicit argtypes and restype."""
 
     def test_sysctlbyname_configures_argtypes_and_restype(self) -> None:
         fake_fn = mock.MagicMock(return_value=0)

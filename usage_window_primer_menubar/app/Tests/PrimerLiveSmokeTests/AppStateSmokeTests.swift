@@ -217,6 +217,28 @@ import Testing
   #expect(missingHarness.state.doctorReport?.overall == .fail)
 }
 
+private let sampleEditorConfigJSON = """
+  {
+    "format": 2,
+    "poll_minutes": 5,
+    "start": null,
+    "targets": {
+      "claude": {
+        "enabled": true, "binary_path": "/usr/local/bin/claude",
+        "model": "haiku", "prompt": "Reply with ok", "weekly_floor": 0.0
+      },
+      "agy_gemini": {
+        "enabled": false, "binary_path": null,
+        "model": "gemini-4-hydrogen-low", "prompt": "Reply with ok", "weekly_floor": 0.0
+      },
+      "agy_3p": {
+        "enabled": false, "binary_path": null,
+        "model": "claude-sonnet-5-5-low", "prompt": "Reply with ok", "weekly_floor": 0.0
+      }
+    }
+  }
+  """
+
 @MainActor
 @Test func settingsEditorLoadsValidatesAndSavesConfigAtomically() throws {
   let scratch = try Scratch()
@@ -231,29 +253,7 @@ import Testing
   #expect(state.configLoadMissing)
   #expect(!(state.configLoadError ?? "").contains("Run install first"))
 
-  try scratch.write(
-    """
-    {
-      "format": 2,
-      "poll_minutes": 5,
-      "start": null,
-      "targets": {
-        "claude": {
-          "enabled": true, "binary_path": "/usr/local/bin/claude",
-          "model": "haiku", "prompt": "Reply with ok", "weekly_floor": 0.0
-        },
-        "agy_gemini": {
-          "enabled": false, "binary_path": null,
-          "model": "gemini-4-hydrogen-low", "prompt": "Reply with ok", "weekly_floor": 0.0
-        },
-        "agy_3p": {
-          "enabled": false, "binary_path": null,
-          "model": "claude-sonnet-5-5-low", "prompt": "Reply with ok", "weekly_floor": 0.0
-        }
-      }
-    }
-    """,
-    to: scratch.configPath)
+  try scratch.write(sampleEditorConfigJSON, to: scratch.configPath)
 
   state.prepareSettingsEditor()
   #expect(state.configLoadError == nil)

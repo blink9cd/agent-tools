@@ -118,5 +118,4 @@ python agent_scheduler/test_agent_scheduler.py
 
 **Verified on** Windows 11 Pro (English), Python 3.14, 2026-12-23: a 10-minute interval plus logon job
 installed, read as installed, showed a next run on a 10-minute boundary, `Interactive only`,
-a logon trigger and `StartWhenAvailable`, and uninstalled to absent
-([the checklist](samples/windows_smoke.md), section 2). Neither trigger was left to fire.
+a logon trigger and `StartWhenAvailable`, and uninstalled to absent. Neither trigger was left to fire.

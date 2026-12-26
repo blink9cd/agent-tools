@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from check_gap import count_after_gap
 from install_checks import batch_shim_problem, store_alias_problem
 from ping_output import OUTCOME_SIGNED_OUT
 from scheduler import SchedulerBackend
@@ -362,6 +363,7 @@ def collect_doctor_report(
     euid: Callable[[], int],
     version_info: tuple[int, int] | None = None,
     now: datetime | None = None,
+    awake_since: datetime | None = None,
 ) -> DoctorReport:
     """Run all preflight checks and return a structured `DoctorReport`."""
     moment = now if now is not None else datetime.now(UTC)
@@ -379,7 +381,8 @@ def collect_doctor_report(
     checks.append(state_check)
     checks.append(_check_scheduler(backend))
     if config is not None:
-        names = display_names(state)
+        shown_state = count_after_gap(state, awake_since, config.poll_minutes)
+        names = display_names(shown_state)
         used_ids = [
             tid
             for tid in TARGET_IDS
@@ -408,7 +411,7 @@ def collect_doctor_report(
                     )
                 )
                 if config.targets[tid].enabled:
-                    health = _check_target_health(tid, names[tid], state, moment)
+                    health = _check_target_health(tid, names[tid], shown_state, moment)
                     if health is not None:
                         checks.append(health)
     statuses = {check.status for check in checks}

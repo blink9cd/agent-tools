@@ -91,13 +91,12 @@ def _relative_walk_root(target_dir: Path, home: Path) -> tuple[Path, tuple[str, 
             return resolved_home, target_dir.relative_to(candidate).parts
         except ValueError:
             continue
-    tmp_root = Path("/tmp")
-    try:
-        rel_tmp = target_dir.relative_to(tmp_root).parts
-    except ValueError:
-        rel_tmp = None
-    if rel_tmp is not None:
-        return tmp_root.resolve(), rel_tmp
+    for system_alias in (Path("/tmp"), Path("/var")):
+        try:
+            rel_alias = target_dir.relative_to(system_alias).parts
+        except ValueError:
+            continue
+        return system_alias.resolve(), rel_alias
     if target_dir.is_absolute():
         return Path(target_dir.anchor), target_dir.parts[1:]
     return Path("."), target_dir.parts
