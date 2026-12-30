@@ -1,78 +1,61 @@
 """The failure-streak alert: when it fires, what it says, and how it reaches `desktop_notify`.
 
-Everything here but three tests is pure or runs against a `ScriptedRunner`. The argv
-route tests run the real `osascript`, with a script that only returns its arguments, so
-they show nothing on screen and change nothing on the host while proving that text
-passed as argv arrives unaltered (the quoting layer the notification route relies on
-not having), and that a dash-leading title is not taken for an option. They call
-osascript by its absolute path, as the tool does, which a stand-in first on PATH cannot
-answer, so `USAGE_WINDOW_PRIMER_OFFLINE=1` skips them for a run that must not reach the real one,
-as in an export's proof. The compile
-check runs the real `osacompile` on the shipped notification script into a temporary
-directory: it compiles the script without running it, so a typo is
-caught on every run, not only by the opt-in live test, and nothing is shown.
+Everything here is pure or runs against a `ScriptedRunner` with a temporary state
+directory, proving that macOS hands off to `Usage Window Primer.app` via
+`usage-window-primer://alert` when `app-notifications.json` allows it (and stays silent
+without falling back to `osascript` otherwise), Windows uses PowerShell toast
+notifications, and other platforms report unsupported without running anything.
 """
 
 from __future__ import annotations
 
 import io
-import os
-import shutil
 import sys
 import tempfile
 import unittest
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _fakes import Call, ScriptedRunner  # noqa: E402 - import follows the sys.path bootstrap above
+from _fakes import (  # noqa: E402 - import follows the sys.path bootstrap above
+    Call,
+    ScriptedRunner,
+    allow_notifications,
+    read_alert_notice,
+)
 import failure_alert  # noqa: E402 - same bootstrap
 from failure_alert import (  # noqa: E402 - same bootstrap
-    NOTIFY_TIMEOUT_SECONDS,
+    ALERT_SCHEME,
     Alert,
     alert_for,
     alert_for_transition,
-    build_notify_command,
     is_failing,
     maybe_alert,
     notify_transition,
     send_alert,
 )
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
-from process_run import run_process  # noqa: E402 - same bootstrap
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import atomic_write  # noqa: E402 - same bootstrap
 from state_store import EMPTY_TARGET_STATE, TargetState  # noqa: E402 - same bootstrap
 from window_rules import OUTCOME_WEEKLY_GUARDED  # noqa: E402 - same bootstrap
 
-_OSASCRIPT = desktop_notify.OSASCRIPT
+_OPEN = app_handoff.OPEN
+_OPEN_BG = app_handoff.OPEN_BACKGROUND
+_ALERT_URL = f"{ALERT_SCHEME}://alert"
 
 _CLAUDE_FAILING_TITLE = "Claude usage window primer is failing"
 _CLAUDE_RECOVERED_TITLE = "Claude usage window primer recovered"
 _MESSAGE_MAX_CHARS = 200
 _LONG_DETAIL_CHARS = 1000
 _NOW = datetime(2026, 1, 1, 14, 0, tzinfo=UTC)
-# Every character a quoting layer could mangle: a leading dash (an option to a parser
-# that has not stopped), double quotes (AppleScript's string delimiter) and backslashes
-# (its escape character).
-_HOSTILE_TEXT = '-starts "quoted" \\ back\\slash'
 # Built with chr() rather than typed as escapes: an editing tool can decode a typed escape
 # into the raw character, and a raw lone surrogate cannot even be saved as UTF-8.
 _NUL = chr(0)
 _LONE_SURROGATE = chr(0xD800)
-_OSASCRIPT_PATH = shutil.which(_OSASCRIPT)
-#: Set to 1 to skip the live argv tests on a run that must not reach the real osascript:
-#: an export's proof sets it, because the absolute path the tests call escapes the
-#: stand-in it puts first on PATH. Read here rather than inferred, so the skip is the
-#: suite's own rule.
-_OFFLINE_ENV = "USAGE_WINDOW_PRIMER_OFFLINE"
-_OSACOMPILE = "osacompile"
-_OSACOMPILE_PATH = shutil.which(_OSACOMPILE)
-_DISPLAY_LINE = "display notification (item 2 of argv) with title (item 1 of argv)"
-# Generous for a compile that takes well under a second: the suite may run on a loaded host.
-_COMPILE_TIMEOUT_SECONDS = 30.0
 
 
 def _state(
@@ -241,44 +224,54 @@ class AlertTransitionAndMaybeAlertTest(unittest.TestCase):
     def test_notify_transition_sends_and_warns_on_refusal(self) -> None:
         before = _state(last_outcome="failed", consecutive_failures=11)
         after = _state(last_outcome="failed", consecutive_failures=12)
-        err = io.StringIO()
-        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(1, "", "denied")]})
-        notify_transition(
-            before,
-            after,
-            "timeout",
-            run=runner,
-            platform="darwin",
-            err=err,
-            target_id="agy_3p",
-        )
-        self.assertIn("WARNING: could not show the alert notification", err.getvalue())
-        self.assertIn("Antigravity other models", runner.calls[0].argv[-2])
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            allow_notifications(state_dir)
+            err = io.StringIO()
+            runner = ScriptedRunner({(_OPEN, _OPEN_BG): [(1, "", "denied")]})
+            notify_transition(
+                before,
+                after,
+                "timeout",
+                state_dir=state_dir,
+                run=runner,
+                platform="darwin",
+                err=err,
+                target_id="agy_3p",
+            )
+            self.assertIn(
+                "WARNING: could not show the alert notification", err.getvalue()
+            )
+            notice = read_alert_notice(state_dir)
+            self.assertIn("Antigravity other models", notice["title"])
 
-        err_ok = io.StringIO()
-        ok_runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(0, "", "")]})
-        notify_transition(
-            before,
-            after,
-            "timeout",
-            run=ok_runner,
-            platform="darwin",
-            err=err_ok,
-            target_id="agy_gemini",
-        )
-        self.assertEqual(err_ok.getvalue(), "")
+            err_ok = io.StringIO()
+            ok_runner = ScriptedRunner({(_OPEN, _OPEN_BG): [(0, "", "")]})
+            notify_transition(
+                before,
+                after,
+                "timeout",
+                state_dir=state_dir,
+                run=ok_runner,
+                platform="darwin",
+                err=err_ok,
+                target_id="agy_gemini",
+            )
+            self.assertEqual(err_ok.getvalue(), "")
+            self.assertIn("Gemini", read_alert_notice(state_dir)["title"])
 
-        noop_runner = ScriptedRunner({})
-        notify_transition(
-            EMPTY_TARGET_STATE,
-            _state(last_outcome="ok"),
-            "ok",
-            run=noop_runner,
-            platform="darwin",
-            err=io.StringIO(),
-            target_id="claude",
-        )
-        self.assertEqual(noop_runner.calls, [])
+            noop_runner = ScriptedRunner({})
+            notify_transition(
+                EMPTY_TARGET_STATE,
+                _state(last_outcome="ok"),
+                "ok",
+                state_dir=state_dir,
+                run=noop_runner,
+                platform="darwin",
+                err=io.StringIO(),
+                target_id="claude",
+            )
+            self.assertEqual(noop_runner.calls, [])
 
 
 class IsFailingTest(unittest.TestCase):
@@ -289,104 +282,136 @@ class IsFailingTest(unittest.TestCase):
         self.assertTrue(is_failing(12))
 
 
-class NotifyCommandTest(unittest.TestCase):
-    """Command construction delegates to `desktop_notify` for each platform."""
-
-    def test_the_command_passes_title_then_message_as_arguments(self) -> None:
-        built = build_notify_command(Alert("T", "M"), platform="darwin", environ={})
-        assert built is not None
-        argv, env = built
-        self.assertEqual(
-            argv,
-            [
-                _OSASCRIPT,
-                "-e",
-                "on run argv",
-                "-e",
-                "display notification (item 2 of argv) with title (item 1 of argv)",
-                "-e",
-                "end run",
-                "--",
-                "T",
-                "M",
-            ],
-        )
-        self.assertEqual(env, {})
-
-    def test_a_separator_ends_option_parsing_just_before_the_title(self) -> None:
-        # Regression: without `--`, a title starting with `-` is read as an osascript
-        # option: a usage error, exit 2, and no notification.
-        built = build_notify_command(Alert("-T", "-M"), platform="darwin", environ={})
-        assert built is not None
-        command, _env = built
-        self.assertEqual(command[-3:], ["--", "-T", "-M"])
-        self.assertEqual(command.count("--"), 1)
-
-    def test_win32_builds_powershell_argv_and_toast_env(self) -> None:
-        built = build_notify_command(
-            Alert("T", "M"), platform="win32", environ={"SYSTEMROOT": r"D:\Win"}
-        )
-        assert built is not None
-        argv, env = built
-        self.assertEqual(
-            argv[:4],
-            [
-                r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-EncodedCommand",
-            ],
-        )
-        self.assertEqual(env["DESKTOP_NOTIFY_TITLE"], "T")
-        self.assertEqual(env["DESKTOP_NOTIFY_BODY"], "M")
-        self.assertEqual(env["DESKTOP_NOTIFY_APP_ID"], desktop_notify.DEFAULT_APP_ID)
-        self.assertEqual(env["SYSTEMROOT"], r"D:\Win")
-
-    def test_unsupported_platform_returns_none(self) -> None:
-        self.assertIsNone(
-            build_notify_command(Alert("T", "M"), platform="linux", environ={})
-        )
-
-
 class SendAlertTest(unittest.TestCase):
     """What a notification run reports back, through a scripted runner."""
 
-    def test_a_shown_notification_reports_nothing(self) -> None:
+    def test_darwin_handoff_writes_notice_and_launches_open(self) -> None:
         alert = Alert("T", "M")
-        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(0, "", "")]})
-        self.assertIsNone(send_alert(runner, alert, platform="darwin", environ={}))
-        built = build_notify_command(alert, platform="darwin", environ={})
-        assert built is not None
-        argv, env = built
-        self.assertEqual(
-            runner.calls,
-            [Call(argv, NOTIFY_TIMEOUT_SECONDS, env, None)],
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            allow_notifications(state_dir)
+            runner = ScriptedRunner({(_OPEN, _OPEN_BG): [(0, "", "")]})
+            self.assertIsNone(
+                send_alert(
+                    runner,
+                    alert,
+                    state_dir=state_dir,
+                    platform="darwin",
+                    environ={"HOME": "/tmp/example"},
+                )
+            )
+            self.assertEqual(
+                runner.calls,
+                [
+                    Call(
+                        [_OPEN, _OPEN_BG, _ALERT_URL],
+                        app_handoff.OPEN_TIMEOUT_S,
+                        {"HOME": "/tmp/example"},
+                        None,
+                    )
+                ],
+            )
+            notice = read_alert_notice(state_dir)
+            self.assertEqual(notice["title"], "T")
+            self.assertEqual(notice["message"], "M")
+            self.assertTrue(notice["id"])
+
+    def test_darwin_skips_silently_without_permission_file_and_never_uses_osascript(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            runner = ScriptedRunner({})
+            self.assertIsNone(
+                send_alert(
+                    runner,
+                    Alert("T", "M"),
+                    state_dir=state_dir,
+                    platform="darwin",
+                    environ={},
+                )
+            )
+            self.assertEqual(runner.calls, [])
+            self.assertFalse((state_dir / app_handoff.ALERT_NOTICE_FILE).exists())
+
+            allow_notifications(state_dir, allowed=False)
+            self.assertIsNone(
+                send_alert(
+                    runner,
+                    Alert("T", "M"),
+                    state_dir=state_dir,
+                    platform="darwin",
+                    environ={},
+                )
+            )
+            self.assertEqual(runner.calls, [])
 
     def test_a_refused_notification_reports_the_exit_and_error(self) -> None:
-        runner = ScriptedRunner({(_OSASCRIPT, "-e"): [(1, "", "execution error\n")]})
-        self.assertEqual(
-            send_alert(runner, Alert("T", "M"), platform="darwin", environ={}),
-            "exit 1: execution error",
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            allow_notifications(state_dir)
+            runner = ScriptedRunner({(_OPEN, _OPEN_BG): [(1, "", "launch failed\n")]})
+            self.assertEqual(
+                send_alert(
+                    runner,
+                    Alert("T", "M"),
+                    state_dir=state_dir,
+                    platform="darwin",
+                    environ={},
+                ),
+                "exit 1: launch failed",
+            )
+
+    def test_notice_write_failure_reports_problem_without_running_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            allow_notifications(state_dir)
+            runner = ScriptedRunner({})
+            with mock.patch.object(
+                atomic_write, "replace_bytes", side_effect=OSError("disk full")
+            ):
+                problem = send_alert(
+                    runner,
+                    Alert("T", "M"),
+                    state_dir=state_dir,
+                    platform="darwin",
+                    environ={},
+                )
+            self.assertEqual(problem, "could not write alert notice")
+            self.assertEqual(runner.calls, [])
 
     def test_unsupported_platform_reports_reason_and_runs_nothing(self) -> None:
-        runner = ScriptedRunner({})
-        self.assertEqual(
-            send_alert(runner, Alert("T", "M"), platform="linux", environ={}),
-            "alert notifications are not supported on linux",
-        )
-        self.assertEqual(runner.calls, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ScriptedRunner({})
+            self.assertEqual(
+                send_alert(
+                    runner,
+                    Alert("T", "M"),
+                    state_dir=Path(tmp),
+                    platform="linux",
+                    environ={},
+                ),
+                "alert notifications are not supported on linux",
+            )
+            self.assertEqual(runner.calls, [])
 
     def test_module_does_not_name_osascript(self) -> None:
         source = (_TOOL_ROOT / "src" / "failure_alert.py").read_text(encoding="utf-8")
         self.assertNotIn("/usr/bin/osascript", source)
+        self.assertNotIn("osascript", source)
         self.assertFalse(hasattr(failure_alert, "OSASCRIPT"))
 
     def test_win32_reaches_powershell_argv_through_runner(self) -> None:
         ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
         runner = ScriptedRunner({(ps_exe, "-NoProfile"): [(0, "", "")]})
-        res = send_alert(runner, Alert("T", "M"), platform="win32", environ={})
+        with tempfile.TemporaryDirectory() as tmp:
+            res = send_alert(
+                runner,
+                Alert("T", "M"),
+                state_dir=Path(tmp),
+                platform="win32",
+                environ={},
+            )
         self.assertIsNone(res)
         self.assertEqual(len(runner.calls), 1)
         call = runner.calls[0]
@@ -396,103 +421,8 @@ class SendAlertTest(unittest.TestCase):
         self.assertEqual(call.env["DESKTOP_NOTIFY_TITLE"], "T")
         self.assertEqual(call.env["DESKTOP_NOTIFY_BODY"], "M")
         self.assertIn("DESKTOP_NOTIFY_APP_ID", call.env)
-
-
-def _argv_route_skip_reason(
-    environ: Mapping[str, str], osascript: str | None
-) -> str | None:
-    """Why the live argv tests must not run under *environ*, else None.
-
-    *osascript* is where a PATH lookup found it, or None when it found nothing.
-    """
-    if environ.get(_OFFLINE_ENV) == "1":
-        return f"{_OFFLINE_ENV}=1 - live osascript argv tests skipped"
-    if osascript is None:
-        return "needs osascript on PATH"
-    return None
-
-
-_ARGV_ROUTE_SKIP = _argv_route_skip_reason(os.environ, _OSASCRIPT_PATH)
-
-
-class ArgvRouteSkipTest(unittest.TestCase):
-    """When the live argv tests below run, and why they are skipped otherwise."""
-
-    def test_the_offline_switch_skips_them_even_with_osascript_present(self) -> None:
-        self.assertEqual(
-            _argv_route_skip_reason(
-                {"USAGE_WINDOW_PRIMER_OFFLINE": "1"}, "/bin/osascript"
-            ),
-            "USAGE_WINDOW_PRIMER_OFFLINE=1 - live osascript argv tests skipped",
-        )
-
-    def test_a_missing_osascript_skips_them(self) -> None:
-        self.assertEqual(_argv_route_skip_reason({}, None), "needs osascript on PATH")
-
-    def test_they_run_with_osascript_present_and_the_switch_unset(self) -> None:
-        self.assertIsNone(
-            _argv_route_skip_reason(
-                {"USAGE_WINDOW_PRIMER_OFFLINE": "0"}, "/bin/osascript"
-            )
-        )
-
-
-@unittest.skipIf(_ARGV_ROUTE_SKIP is not None, _ARGV_ROUTE_SKIP or "")
-class ArgvRouteTest(unittest.TestCase):
-    """Text given to osascript as argv reaches the script byte for byte."""
-
-    def test_hostile_text_passes_through_argv_unaltered(self) -> None:
-        # The same route the notification takes, with RETURN in place of display
-        # notification: the argument comes back on stdout instead of on screen.
-        argv = [
-            _OSASCRIPT,
-            "-e",
-            "on run argv",
-            "-e",
-            "return item 2 of argv",
-            "-e",
-            "end run",
-            "title",
-            _HOSTILE_TEXT,
-        ]
-        code, out, err = run_process(argv, NOTIFY_TIMEOUT_SECONDS, None, None)
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.removesuffix("\n"), _HOSTILE_TEXT)
-
-    def test_a_dash_leading_title_reaches_the_script_as_an_argument(self) -> None:
-        # The shipped command itself, with its display line swapped for one that returns
-        # both arguments. Everything osascript parses (the options, any separator, the
-        # argv) is the real command's, and nothing is shown on screen.
-        built = build_notify_command(
-            Alert(_HOSTILE_TEXT, _HOSTILE_TEXT), platform="darwin", environ={}
-        )
-        assert built is not None
-        command, _env = built
-        display_line = command.index(_DISPLAY_LINE)
-        command[display_line] = 'return (item 1 of argv) & "|" & (item 2 of argv)'
-        code, out, err = run_process(command, NOTIFY_TIMEOUT_SECONDS, None, None)
-        self.assertEqual(code, 0, err)
-        self.assertEqual(out.removesuffix("\n"), f"{_HOSTILE_TEXT}|{_HOSTILE_TEXT}")
-
-
-@unittest.skipUnless(_OSACOMPILE_PATH, "needs osacompile on PATH")
-class NotifyScriptCompilesTest(unittest.TestCase):
-    """The shipped notification script compiles; compiling it shows nothing."""
-
-    def test_the_notification_script_compiles(self) -> None:
-        # Otherwise only the opt-in live test would meet a typo in the script, and the
-        # one push channel would stay broken in silence. The script lines are sliced out
-        # of the real command, between `osascript` and the `--` before the arguments.
-        built = build_notify_command(Alert("T", "M"), platform="darwin", environ={})
-        assert built is not None
-        command, _env = built
-        script_options = command[1 : command.index("--")]
-        self.assertTrue(all(option == "-e" for option in script_options[::2]))
-        with tempfile.TemporaryDirectory() as scratch:
-            compiled = Path(scratch) / "notify.scpt"
-            argv = [_OSACOMPILE, "-o", str(compiled), *script_options]
-            code, _out, err = run_process(argv, _COMPILE_TIMEOUT_SECONDS, None, None)
-        self.assertEqual(code, 0, err)
+        # No alert-notice.json is written on win32.
+        self.assertFalse((Path(tmp) / app_handoff.ALERT_NOTICE_FILE).exists())
 
 
 if __name__ == "__main__":

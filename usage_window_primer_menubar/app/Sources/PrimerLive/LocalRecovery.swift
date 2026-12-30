@@ -1,10 +1,9 @@
 // In-app recovery helpers used when tray `settings.json` is missing or unreadable so users
 // are never locked out of `Move Aside`, `Reset Settings`, or repairing `settings.json`.
 //
-// Excluded from coverage as a real-host seam: performs POSIX file writes and binary probes.
+// Excluded from coverage as a real-host seam: performs POSIX file writes and directory checks.
 import Darwin
 import Foundation
-import MenubarKitCore
 import PrimerCore
 
 /// Plain-text failure from local recovery or lock acquisition.
@@ -24,27 +23,9 @@ struct LocalRecoveryError: Error, Equatable, Sendable, ExpressibleByStringLitera
   var description: String { message }
 }
 
-/// Safe local file recovery and executable discovery for `PrimerLive`.
+/// Safe local file recovery helpers for `PrimerLive`.
 enum LocalRecovery {
   private static let maxAsideAttempts = 1000
-  private static let homebrewSearchDirs = [
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-  ]
-  private static let searchDirs = homebrewSearchDirs + ["/usr/bin"]
-
-  /// Whether a write failed before or after replacing the destination path.
-  private enum WriteError: Error {
-    case beforeRename(String)
-    case afterRename(String)
-
-    var message: String {
-      switch self {
-      case .beforeRename(let reason), .afterRename(let reason):
-        return reason
-      }
-    }
-  }
 
   /// Return a failure reason when `stateDir` is unsafe to modify, or nil when valid.
   static func stateDirProblem(_ stateDir: String, allowMissing: Bool = false) -> String? {
@@ -82,6 +63,195 @@ enum LocalRecovery {
     isRegularFile(path) && access(path, X_OK) == 0
   }
 
+  /// Move an unreadable `state.json` aside under a dated name without deleting it.
+  static func moveStateAsideLocally(
+    stateDir: String, now: Date
+  ) -> Result<String, LocalRecoveryError> {
+    if let problem = stateDirProblem(stateDir) {
+      return .failure(LocalRecoveryError(problem))
+    }
+    return TickLock.withExclusiveLock(inStateDir: stateDir) {
+      let source = (stateDir as NSString).appendingPathComponent("state.json")
+      return moveAsideExclusively(from: source, in: stateDir, stem: "state", now: now)
+    }
+  }
+
+  /// Keep any unreadable `config.json` aside under a dated name and write all-off defaults.
+  static func resetConfigLocally(
+    stateDir: String, now: Date
+  ) -> Result<String, LocalRecoveryError> {
+    if let problem = stateDirProblem(stateDir, allowMissing: true) {
+      return .failure(LocalRecoveryError(problem))
+    }
+    return TickLock.withExclusiveLock(inStateDir: stateDir) {
+      let defaults: Data
+      do {
+        defaults = try LocalRecoveryModel.defaultConfigData()
+      } catch {
+        return .failure("could not encode defaults: \(error.localizedDescription)")
+      }
+      let source = (stateDir as NSString).appendingPathComponent("config.json")
+      return backupAndWrite(defaults, to: source, dir: stateDir, stem: "config", now: now)
+    }
+  }
+
+  /// Keep any existing unreadable `settings.json` aside and write validated `settings`.
+  static func repairSettingsFile(
+    path: String, settings: Settings, now: Date
+  ) -> Result<Void, LocalRecoveryError> {
+    let dir = (path as NSString).deletingLastPathComponent
+    if let problem = stateDirProblem(dir, allowMissing: true) {
+      return .failure(LocalRecoveryError(problem))
+    }
+    let encoded: Data
+    do {
+      encoded = try settings.encodedJSON()
+    } catch {
+      return .failure("could not encode settings.json: \(error.localizedDescription)")
+    }
+    return backupAndWrite(encoded, to: path, dir: dir, stem: "settings", now: now).map { _ in () }
+  }
+
+  /// Move `source` to the first unused dated backup name using `renamex_np(RENAME_EXCL)`
+  /// (falling back to `linkat` + `unlink` if the filesystem rejects `RENAME_EXCL`).
+  private static func moveAsideExclusively(
+    from source: String, in dir: String, stem: String, now: Date
+  ) -> Result<String, LocalRecoveryError> {
+    let fileName = (source as NSString).lastPathComponent
+    for attempt in 1...maxAsideAttempts {
+      let name = LocalRecoveryModel.asideFilename(stem: stem, now: now, attempt: attempt)
+      let candidate = (dir as NSString).appendingPathComponent(name)
+      if renamex_np(source, candidate, UInt32(RENAME_EXCL)) == 0 {
+        if case .failure(let reason) = fsyncDirectory(dir) {
+          return .failure("moved \(fileName) aside, but directory sync failed: \(reason)")
+        }
+        return .success(name)
+      }
+      let renameCode = errno
+      if renameCode == EEXIST { continue }
+      if renameCode == ENOTSUP || renameCode == EINVAL {
+        if linkat(AT_FDCWD, source, AT_FDCWD, candidate, 0) == 0 {
+          guard unlink(source) == 0 else {
+            let unlinkCode = errno
+            _ = unlink(candidate)
+            return .failure("cannot move \(fileName) aside: \(posixReason(unlinkCode))")
+          }
+          if case .failure(let reason) = fsyncDirectory(dir) {
+            return .failure("moved \(fileName) aside, but directory sync failed: \(reason)")
+          }
+          return .success(name)
+        }
+        let linkCode = errno
+        if linkCode == EEXIST { continue }
+        return .failure("cannot move \(fileName) aside: \(posixReason(linkCode))")
+      }
+      return .failure("cannot move \(fileName) aside: \(posixReason(renameCode))")
+    }
+    return .failure("could not allocate backup name for \(fileName)")
+  }
+
+  /// Back up any non-symlink file at `path` via `linkat` (or `renamex_np(RENAME_EXCL)` fallback)
+  /// retrying atomically on `EEXIST`, then write `data`.
+  private static func backupAndWrite(
+    _ data: Data, to path: String, dir: String, stem: String, now: Date
+  ) -> Result<String, LocalRecoveryError> {
+    let fileName = (path as NSString).lastPathComponent
+    var info = stat()
+    let hasFile = lstat(path, &info) == 0
+    if !hasFile {
+      let code = errno
+      guard code == ENOENT else {
+        return .failure("cannot inspect \(fileName): \(posixReason(code))")
+      }
+      return writePrivateAtomic(data, to: path).map { fileName }
+    }
+    if (info.st_mode & S_IFMT) == S_IFLNK {
+      return .failure("refusing to replace a symlink at \(fileName)")
+    }
+    for attempt in 1...maxAsideAttempts {
+      let name = LocalRecoveryModel.asideFilename(stem: stem, now: now, attempt: attempt)
+      let candidate = (dir as NSString).appendingPathComponent(name)
+      if linkat(AT_FDCWD, path, AT_FDCWD, candidate, 0) == 0 {
+        return writeWithBackup(data, to: path, aside: candidate, dir: dir, restoreOnFailure: false)
+      }
+      let linkCode = errno
+      if linkCode == EEXIST { continue }
+      guard linkCode == ENOTSUP || linkCode == EINVAL || linkCode == EPERM else {
+        return .failure("cannot move \(fileName) aside: \(posixReason(linkCode))")
+      }
+      if let result = renameBackupAndWrite(
+        data, to: path, candidate: candidate, dir: dir, fileName: fileName)
+      {
+        return result
+      }
+    }
+    return .failure("could not allocate backup name for \(fileName)")
+  }
+
+  /// Fallback backup path when hard links are unsupported: re-check for symlinks and rename
+  /// `path` to `candidate` exclusively before writing replacement `data`. Returns `nil` when
+  /// `candidate` already exists so the caller can try the next slot.
+  private static func renameBackupAndWrite(
+    _ data: Data, to path: String, candidate: String, dir: String, fileName: String
+  ) -> Result<String, LocalRecoveryError>? {
+    var recheck = stat()
+    guard lstat(path, &recheck) == 0 else {
+      let statCode = errno
+      return .failure("cannot inspect \(fileName): \(posixReason(statCode))")
+    }
+    guard (recheck.st_mode & S_IFMT) != S_IFLNK else {
+      return .failure("refusing to replace a symlink at \(fileName)")
+    }
+    if renamex_np(path, candidate, UInt32(RENAME_EXCL)) == 0 {
+      _ = fsyncDirectory(dir)
+      return writeWithBackup(data, to: path, aside: candidate, dir: dir, restoreOnFailure: true)
+    }
+    let renameCode = errno
+    if renameCode == EEXIST { return nil }
+    return .failure("cannot move \(fileName) aside: \(posixReason(renameCode))")
+  }
+
+  private static func writeWithBackup(
+    _ data: Data, to path: String, aside: String, dir: String, restoreOnFailure: Bool
+  ) -> Result<String, LocalRecoveryError> {
+    switch writePrivateAtomicDetailed(data, to: path) {
+    case .success:
+      return .success((aside as NSString).lastPathComponent)
+    case .failure(.beforeRename(let reason)):
+      if restoreOnFailure {
+        if renamex_np(aside, path, UInt32(RENAME_EXCL)) == 0 {
+          _ = fsyncDirectory(dir)
+        } else {
+          let restoreCode = errno
+          let asideName = (aside as NSString).lastPathComponent
+          return .failure(
+            LocalRecoveryError(
+              "\(reason); could not restore \(asideName): \(posixReason(restoreCode))"))
+        }
+      } else {
+        unlink(aside)
+      }
+      return .failure(LocalRecoveryError(reason))
+    case .failure(.afterRename(let reason)):
+      return .failure(LocalRecoveryError(reason))
+    }
+  }
+}
+
+extension LocalRecovery {
+  /// Whether a write failed before or after replacing the destination path.
+  fileprivate enum WriteError: Error {
+    case beforeRename(String)
+    case afterRename(String)
+
+    var message: String {
+      switch self {
+      case .beforeRename(let reason), .afterRename(let reason):
+        return reason
+      }
+    }
+  }
+
   /// Write `data` atomically to `path` with mode `0600`, refusing symlinks at the target.
   static func writePrivateAtomic(
     _ data: Data, to path: String
@@ -89,7 +259,7 @@ enum LocalRecovery {
     writePrivateAtomicDetailed(data, to: path).mapError { LocalRecoveryError($0.message) }
   }
 
-  private static func writePrivateAtomicDetailed(
+  fileprivate static func writePrivateAtomicDetailed(
     _ data: Data, to path: String
   ) -> Result<Void, WriteError> {
     let url = URL(fileURLWithPath: path)
@@ -140,219 +310,6 @@ enum LocalRecovery {
       return .failure(.afterRename("file written, but directory sync failed: \(reason)"))
     }
     return .success(())
-  }
-
-  /// Move an unreadable `state.json` aside under a dated name without deleting it.
-  static func moveStateAsideLocally(
-    stateDir: String, now: Date
-  ) -> Result<String, LocalRecoveryError> {
-    if let problem = stateDirProblem(stateDir) {
-      return .failure(LocalRecoveryError(problem))
-    }
-    return TickLock.withExclusiveLock(inStateDir: stateDir) {
-      let source = (stateDir as NSString).appendingPathComponent("state.json")
-      guard let aside = nextAsidePath(in: stateDir, stem: "state", now: now) else {
-        return .failure("could not allocate backup name for state.json")
-      }
-      guard rename(source, aside) == 0 else {
-        return .failure("cannot move state.json aside: \(posixReason(errno))")
-      }
-      if case .failure(let reason) = fsyncDirectory(stateDir) {
-        return .failure("moved state.json aside, but directory sync failed: \(reason)")
-      }
-      return .success((aside as NSString).lastPathComponent)
-    }
-  }
-
-  /// Keep any unreadable `config.json` aside under a dated name and write all-off defaults.
-  static func resetConfigLocally(
-    stateDir: String, now: Date
-  ) -> Result<String, LocalRecoveryError> {
-    if let problem = stateDirProblem(stateDir, allowMissing: true) {
-      return .failure(LocalRecoveryError(problem))
-    }
-    return TickLock.withExclusiveLock(inStateDir: stateDir) {
-      let defaults: Data
-      do {
-        defaults = try LocalRecoveryModel.defaultConfigData()
-      } catch {
-        return .failure("could not encode defaults: \(error.localizedDescription)")
-      }
-      let source = (stateDir as NSString).appendingPathComponent("config.json")
-      return backupAndWrite(defaults, to: source, dir: stateDir, stem: "config", now: now)
-    }
-  }
-
-  /// Keep any existing unreadable `settings.json` aside and write validated `settings`.
-  static func repairSettingsFile(
-    path: String, settings: Settings, now: Date
-  ) -> Result<Void, LocalRecoveryError> {
-    let dir = (path as NSString).deletingLastPathComponent
-    if let problem = stateDirProblem(dir, allowMissing: true) {
-      return .failure(LocalRecoveryError(problem))
-    }
-    let encoded: Data
-    do {
-      encoded = try settings.encodedJSON()
-    } catch {
-      return .failure("could not encode settings.json: \(error.localizedDescription)")
-    }
-    return backupAndWrite(encoded, to: path, dir: dir, stem: "settings", now: now).map { _ in () }
-  }
-
-  /// Back up any non-symlink file at `path` via `linkat` (or `rename` fallback) and write `data`.
-  private static func backupAndWrite(
-    _ data: Data, to path: String, dir: String, stem: String, now: Date
-  ) -> Result<String, LocalRecoveryError> {
-    let fileName = (path as NSString).lastPathComponent
-    var info = stat()
-    let hasFile = lstat(path, &info) == 0
-    if !hasFile {
-      let code = errno
-      guard code == ENOENT else {
-        return .failure("cannot inspect \(fileName): \(posixReason(code))")
-      }
-      return writePrivateAtomic(data, to: path).map { fileName }
-    }
-    if (info.st_mode & S_IFMT) == S_IFLNK {
-      return .failure("refusing to replace a symlink at \(fileName)")
-    }
-    guard let aside = nextAsidePath(in: dir, stem: stem, now: now) else {
-      return .failure("could not allocate backup name for \(fileName)")
-    }
-    if linkat(AT_FDCWD, path, AT_FDCWD, aside, 0) == 0 {
-      return writeWithBackup(data, to: path, aside: aside, dir: dir, restoreOnFailure: false)
-    }
-    var recheck = stat()
-    guard lstat(path, &recheck) == 0, (recheck.st_mode & S_IFMT) != S_IFLNK else {
-      return .failure("refusing to replace a symlink at \(fileName)")
-    }
-    guard rename(path, aside) == 0 else {
-      return .failure("cannot move \(fileName) aside: \(posixReason(errno))")
-    }
-    _ = fsyncDirectory(dir)
-    return writeWithBackup(data, to: path, aside: aside, dir: dir, restoreOnFailure: true)
-  }
-
-  private static func writeWithBackup(
-    _ data: Data, to path: String, aside: String, dir: String, restoreOnFailure: Bool
-  ) -> Result<String, LocalRecoveryError> {
-    switch writePrivateAtomicDetailed(data, to: path) {
-    case .success:
-      return .success((aside as NSString).lastPathComponent)
-    case .failure(.beforeRename(let reason)):
-      if restoreOnFailure {
-        _ = rename(aside, path)
-        _ = fsyncDirectory(dir)
-      } else {
-        unlink(aside)
-      }
-      return .failure(LocalRecoveryError(reason))
-    case .failure(.afterRename(let reason)):
-      return .failure(LocalRecoveryError(reason))
-    }
-  }
-}
-
-extension LocalRecovery {
-  /// Search `PATH` and standard macOS locations for an executable named `name`.
-  static func discoverExecutable(_ name: String) -> String? {
-    discoverExecutable(
-      name,
-      inheritedPath: ProcessInfo.processInfo.environment["PATH"],
-      home: FileManager.default.homeDirectoryForCurrentUser.path)
-  }
-
-  /// Search explicit `inheritedPath` (absolute, control-free entries only) and standard locations.
-  /// Prefers Homebrew `python3` over `/usr/bin/python3` to meet the 3.12 runtime floor.
-  static func discoverExecutable(
-    _ name: String, inheritedPath: String?, home: String
-  ) -> String? {
-    let envDirs = (inheritedPath ?? "").unicodeScalars
-      .split(separator: ":")
-      .map { String(String.UnicodeScalarView($0)) }
-      .filter { entry in
-        entry.hasPrefix("/")
-          && !entry.unicodeScalars.contains { $0.properties.generalCategory == .control }
-      }
-    let userDirs = [
-      (home as NSString).appendingPathComponent(".local/bin"),
-      (home as NSString).appendingPathComponent(".npm-global/bin"),
-    ]
-    let dirs =
-      name == "python3"
-      ? homebrewSearchDirs + envDirs + ["/usr/bin"] + userDirs
-      : envDirs + searchDirs + userDirs
-    var seen = Set<String>()
-    for dir in dirs where seen.insert(dir).inserted {
-      let candidate = (dir as NSString).appendingPathComponent(name)
-      if isRegularExecutable(candidate) {
-        return candidate
-      }
-    }
-    return nil
-  }
-
-  /// Attempt to locate sibling `menubar.py` and `usage_window_primer.py` from bundle metadata
-  /// or an existing `settings.json` directory layout.
-  static func discoverPrimerScripts(bundle: Bundle = .main)
-    -> (menubar: String, primerScript: String)?
-  {
-    if let bundledURL = bundle.url(
-      forResource: HomebrewRuntimeSpec.resourceName, withExtension: nil),
-      case .data(let data) = LocalFileReader.read(
-        bundledURL.path, limit: HomebrewRuntimeSpec.maxBytes),
-      case .success(let runtimeSpec) = HomebrewRuntimeSpec.decode(data)
-    {
-      let probes = HomebrewProbes(
-        isDirectory: { path in
-          var isDir: ObjCBool = false
-          return FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
-            && isDir.boolValue
-        },
-        fileExists: { isRegularFile($0) },
-        isExecutable: { isRegularExecutable($0) })
-      if case .success(let resolved) = HomebrewRuntime.resolve(
-        runtimeSpec,
-        roots: HomebrewRuntime.defaultRoots,
-        inheritedPath: ProcessInfo.processInfo.environment["PATH"],
-        probes: probes),
-        let primerScript = resolved.scripts["primer"]
-      {
-        return (menubar: resolved.script, primerScript: primerScript)
-      }
-    }
-    let resourceDir = bundle.resourceURL?.deletingLastPathComponent()
-    if let root = resourceDir {
-      let menubar = root.appendingPathComponent("usage_window_primer_menubar/menubar.py").path
-      let primer = root.appendingPathComponent("usage_window_primer/usage_window_primer.py").path
-      if isRegularFile(menubar), isRegularFile(primer) {
-        return (menubar: menubar, primerScript: primer)
-      }
-    }
-    return nil
-  }
-
-  /// Given a user-picked `usage_window_primer.py`, locate the sibling `menubar.py` path.
-  static func menubarSibling(forPrimerScript primerScript: String) -> String? {
-    let primerDir = (primerScript as NSString).deletingLastPathComponent
-    let parentDir = (primerDir as NSString).deletingLastPathComponent
-    let candidate = (parentDir as NSString).appendingPathComponent(
-      "usage_window_primer_menubar/menubar.py")
-    return isRegularFile(candidate) ? candidate : nil
-  }
-
-  private static func nextAsidePath(in dir: String, stem: String, now: Date) -> String? {
-    for attempt in 1...maxAsideAttempts {
-      let name = LocalRecoveryModel.asideFilename(stem: stem, now: now, attempt: attempt)
-      let candidate = (dir as NSString).appendingPathComponent(name)
-      var info = stat()
-      if lstat(candidate, &info) != 0 {
-        if errno == ENOENT { return candidate }
-        return nil
-      }
-    }
-    return nil
   }
 
   private static func fsyncDirectory(_ dirPath: String) -> Result<Void, LocalRecoveryError> {

@@ -16,11 +16,12 @@ reads back one `NotifyResult`.
 
 | Name | What it is |
 | --- | --- |
-| `NotifyResult` | `SHOWN`, `FAILED` or `UNSUPPORTED` |
+| `NotifyResult` | `SHOWN`, `FAILED`, `UNSUPPORTED` or `SKIPPED` |
 | `RunCmd` | the runner seam: `(argv, timeout_s, env) -> exit code` |
 | `NOTIFY_TIMEOUT_S` | the default bound on one notifier process |
 | `TITLE_LIMIT`, `BODY_LIMIT`, `ELLIPSIS` | how many characters each text keeps, and what marks a cut |
 | `safe_text(text, limit)` | hidden characters escaped, then cut to `limit` ending in the ellipsis; `ValueError` below 1 |
+| `allowlisted_darwin_env(environ)` | minimal allowlisted macOS child environment |
 | `system_root(environ)` | the caller's `SYSTEMROOT` (read in any case) when it is an absolute local drive path, else `C:\Windows` |
 | `powershell_path(environ)` | `System32\WindowsPowerShell\v1.0\powershell.exe` under `system_root(environ)` |
 | `TOAST_SCRIPT` | the constant PowerShell toast script |
@@ -29,6 +30,10 @@ reads back one `NotifyResult`.
 | `validate_app_id(app_id)` | returns `app_id` when valid; raises `ValueError` on empty, overlong, leading/trailing whitespace, or hidden characters |
 | `notify_argv(title, body, platform=, environ=, app_id=)` | the argv and environment for `platform`, or None when unsupported |
 | `notify(title, body, platform=, run=, environ=, timeout_s=, app_id=)` | build, run once, and answer; never raises for a failed run |
+| `alert_url(scheme)` | validate `scheme` and return `<scheme>://alert` (re-exported from `app_handoff.py`) |
+| `app_notifications_allowed(state)` | True iff `<state>/app-notifications.json` is a regular JSON object with `"allowed": true` |
+| `handoff(state, scheme, title, message, run=, environ=, timeout_s=)` | macOS `.app` handoff: check permission, write `alert-notice.json`, run `/usr/bin/open -g <scheme>://alert`, never fall back to `osascript` |
+| `notify_app(title, body, state=, scheme=, platform=, run=, environ=, app_id=)` | `handoff` on darwin, `notify` on win32, `UNSUPPORTED` elsewhere |
 | `real_run(argv, timeout, env)` | the real host seam: `bounded_run.run_bounded` with `hide_window=True` |
 | `main(argv, run=, environ=)` | the CLI |
 
@@ -48,8 +53,9 @@ with `-` as one of its own options.
 base64-encoded from UTF-16LE. Windows PowerShell 5.1 is used because it still projects the
 WinRT toast API, which PowerShell 7 does not, and it ships on every supported Windows. The
 script is a constant: the title, body and app ID travel only as the `DESKTOP_NOTIFY_TITLE`,
-`DESKTOP_NOTIFY_BODY` and `DESKTOP_NOTIFY_APP_ID` environment variables, added to a copy of
-the caller's environment. The script builds a `ToastText02` template and puts each text in
+`DESKTOP_NOTIFY_BODY` and `DESKTOP_NOTIFY_APP_ID` environment variables, added to an
+allowlisted copy of the caller's environment (`_WIN32_ENV_ALLOWLIST`). The script builds a
+`ToastText02` template and puts each text in
 with `CreateTextNode`, so the XML DOM escapes any markup (a `<b>` shows literally), then
 shows it through `ToastNotificationManager.CreateToastNotifier`. Any error inside the
 script exits 1.
@@ -65,6 +71,24 @@ by `SYSTEMROOT=C:\Windows`, the same root `powershell_path` falls back to.
 A nonzero exit, a `subprocess.TimeoutExpired` or an `OSError` from the runner is `FAILED`,
 never raised: a machine that cannot show a notification must not break the run that wanted
 to.
+
+## macOS app handoff (`app_handoff.py`)
+
+Background agents that ship a companion macOS `.app` bundle should call `notify_app`
+(re-exported from `desktop_notify`) rather than `notify`.
+
+On **darwin**, `notify_app` delegates to `handoff`, which reads
+`<state>/app-notifications.json` via `atomic_write.read_bytes_nofollow` (bounded to 1024
+bytes). When notifications are denied, ungranted, or the file is missing or malformed,
+`handoff` returns `NotifyResult.SKIPPED` without writing a notice or launching any
+process — it never falls back to `/usr/bin/osascript`. When `"allowed": true`, it
+sanitizes the title and message with `safe_text`, writes `<state>/alert-notice.json`
+atomically at mode `0o600` (`{"id": <uuid4-hex>, "title": ..., "message": ...}`), and
+launches `/usr/bin/open -g <scheme>://alert` under `allowlisted_darwin_env(environ)`.
+
+On **win32**, `notify_app` delegates to `notify` with `app_id` forwarded. On every other
+platform it returns `NotifyResult.UNSUPPORTED`. Both `scheme` (via `alert_url`) and any
+non-`None` `app_id` are validated on every platform so typos fail everywhere.
 
 ## Toast attribution
 

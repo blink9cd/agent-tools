@@ -30,6 +30,7 @@ from state_dir_guard import (  # noqa: E402 - same bootstrap
     DefaultStateDir,
     effective_uid,
     ensure_private_dir,
+    resolve_state_dir,
     state_dir_problem,
     state_dir_text_problem,
 )
@@ -195,9 +196,16 @@ class SeamDefaultsTest(unittest.TestCase):
 
     def test_the_default_marker_prints_as_its_path(self) -> None:
         # --help prints it as the option's default, so it must read as the real one.
-        self.assertEqual(
-            str(DefaultStateDir(Path("/opt/fake/state"))), "/opt/fake/state"
-        )
+        expected = Path("/opt/fake/state")
+        self.assertEqual(str(DefaultStateDir(expected)), str(expected))
+
+    def test_resolve_state_dir_normalizes_trailing_dot_dot(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            child = base / "nested"
+            child.mkdir()
+            self.assertEqual(resolve_state_dir(child / ".."), base)
+            self.assertEqual(resolve_state_dir(Path(".")), Path(".").resolve())
 
 
 class CliGuardTest(unittest.TestCase):

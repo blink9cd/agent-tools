@@ -228,11 +228,20 @@ class BackendTest(unittest.TestCase):
         job, _runner = self._install(_launcher_form())
         self.assertEqual(job["ProgramArguments"], _launcher_form())
         self.assertEqual(job["AssociatedBundleIdentifiers"], [TRAY_ID])
-        self.assertEqual(self.asked, [(PYTHON, SCRIPT, list(TICK_ARGS))])
+        expected_args = ["--mode", "tick", "--state-dir", str(Path("/opt/fake/state"))]
+        self.assertEqual(self.asked, [(PYTHON, SCRIPT, expected_args)])
 
     def test_no_launcher_found_writes_the_direct_form_and_the_key(self) -> None:
         job, _runner = self._install(None)
-        self.assertEqual(job["ProgramArguments"], [PYTHON, SCRIPT, *TICK_ARGS])
+        expected = [
+            str(Path(PYTHON)),
+            str(Path(SCRIPT)),
+            "--mode",
+            "tick",
+            "--state-dir",
+            str(Path("/opt/fake/state")),
+        ]
+        self.assertEqual(job["ProgramArguments"], expected)
         self.assertEqual(job["AssociatedBundleIdentifiers"], [TRAY_ID])
 
     def test_a_refusal_writes_nothing_and_runs_nothing(self) -> None:

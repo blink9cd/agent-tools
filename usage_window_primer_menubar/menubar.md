@@ -36,8 +36,8 @@ An option given with a mode it does not belong to prints one `ERROR:` line and e
 | Mode | Does | Exit |
 | --- | --- | --- |
 | `version` | Prints `layout.json`'s version. | 0 |
-| `build` | Compiles the SwiftPM app package and assembles `Usage Window Primer.app` in `--out-dir` with the hardened runtime and the app icon (`AppIcon.icns`, copied from `icon/AppIcon.icns` by default, or rendered from the SVGs in `icon/` when absent); signs and verifies unless `--no-sign` is passed. | 0, 1, or 2 |
-| `install` | Refuses a linked git worktree, a non-absolute interpreter path, a checkout missing `usage_window_primer/usage_window_primer.py`, a missing signing config, or a symlink at the settings path before any write; then builds, signs, swaps in, writes `settings.json` (mode 0600, atomically), and loads the agent. | 0, 1, or 2 |
+| `build` | Compiles the SwiftPM app package and assembles `Usage Window Primer.app` in `--out-dir` with the hardened runtime, the `usage-window-primer://` URL scheme for native alert notification hand-off, and the app icon (`AppIcon.icns`, copied from `icon/AppIcon.icns` by default, or rendered from the SVGs in `icon/` when absent); signs and verifies unless `--no-sign` is passed. | 0, 1, or 2 |
+| `install` | Refuses a linked git worktree, a non-absolute interpreter path, a checkout missing `usage_window_primer/usage_window_primer.py`, a malformed or in-checkout signing config, or a symlink at the settings path before any write (falling back to ad-hoc signing `-` with a warning when the default signing config is absent); then builds, signs, swaps in, writes `settings.json` (mode 0600, atomically), and loads the agent. | 0, 1, or 2 |
 | `uninstall` | Unloads the tray's LaunchAgent and removes its plist; keeps the app bundle and settings. | 0, 1, or 2 |
 | `status` | Checks the tray's switch, LaunchAgent, signed bundle, legacy copy, and `settings.json` (including that `primer_script` exists). 75 means only that launchctl or codesign ran out of time, an absent agent included when its switch could not be read. | 0, 1, 2, or 75 |
 | `enable`, `disable` | Switches the tray's own LaunchAgent on or off (Start at login). | 0 or 2 |
@@ -196,7 +196,10 @@ Python 3.12 or newer and macOS 14 or later. `build` and `install` need the Swift
 they copy the pre-rendered `icon/AppIcon.icns` by default, so Inkscape (named by `INKSCAPE`,
 else found on `PATH`, else in its app bundle), `sips`, and `iconutil` are only needed when
 `icon/AppIcon.icns` is absent or being regenerated from the SVGs. `build --sign` and
-`install` also need `codesign` and a signing identity in `~/.config/swift_gate/signing.toml`.
+`install` also need `codesign`; a signing identity in `~/.config/swift_gate/signing.toml`
+is recommended for a stable identity (and required with explicit `--signing-config`,
+`--secure-timestamp`, or `--notarize-profile`), falling back to ad-hoc signing (`-`) with
+a warning when absent.
 `icon-write` and `icon-check` need none of these.
 
 ## The app icon
@@ -223,6 +226,15 @@ from its `Resources` folder back into `icon/AppIcon.icns`), then commit the upda
 That bundle icon is the app's only icon: the Swift app draws only its menu-bar template
 glyph and never sets a runtime Dock icon over it, so
 Finder, Login Items, and the Dock all show the same art.
+
+## Native notifications
+
+`Usage Window Primer.app` registers the `usage-window-primer://` URL scheme and owns macOS
+notification delivery via `UNUserNotificationCenter` (listed under **Usage Window Primer** in
+System Settings > Notifications). On startup, activation, and menu open, it atomically syncs
+its authorization state to `app-notifications.json` in `state_dir`. When the background
+primer agent hands off an alert, it writes `alert-notice.json` beside `state.json` and opens
+`usage-window-primer://alert`; clicking a posted banner opens the status window.
 
 ## Layout and settings
 

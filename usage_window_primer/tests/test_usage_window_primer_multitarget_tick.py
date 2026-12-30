@@ -26,13 +26,15 @@ from _fakes import (  # noqa: E402 - same bootstrap
     SUCCESS_RESULT,
     RunResult,
     agy_usage_json,
+    allow_notifications,
     rate_limit_line,
     stream,
 )
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 
-OSASCRIPT = desktop_notify.OSASCRIPT
+_OPEN = app_handoff.OPEN
+_OPEN_BG = app_handoff.OPEN_BACKGROUND
 from state_store import (  # noqa: E402 - same bootstrap
     LOG_FILENAME,
     TargetState,
@@ -317,17 +319,18 @@ class MultiTargetTickTest(unittest.TestCase):
 
     def test_agy_usage_failure_and_signed_out_and_missing_bucket(self) -> None:
         install_config(self.state_dir, enabled=("agy_gemini", "agy_3p"))
+        allow_notifications(self.state_dir)
         # 1. Signed out on agy usage -> both agy targets enter signed_out, exit 0.
         answers_so = {
             (FAKE_AGY, "usage"): [(1, "", "Not logged in")],
-            (OSASCRIPT, "-e"): [(0, "", "")],
+            (_OPEN, _OPEN_BG): [(0, "", "")],
         }
         code, commands, _err = self._tick(answers_so)
         self.assertEqual(code, EXIT_OK)
         state = load_state(self.state_dir)
         self.assertEqual(state.targets["agy_gemini"].last_outcome, "signed_out")
         self.assertEqual(state.targets["agy_3p"].last_outcome, "signed_out")
-        self.assertEqual(len([c for c in commands if c[0] == OSASCRIPT]), 2)
+        self.assertEqual(len([c for c in commands if c[0] == _OPEN]), 2)
 
         # 2. Staying signed out writes no additional log lines.
         log_before = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")

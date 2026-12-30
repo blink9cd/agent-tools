@@ -1,5 +1,5 @@
 // The 420 px menu window: TitleRow, the problem rows, STATUS section (Checks, then a
-// group per target), actions (Open Status Window, Open Log, Ping Now), Settings disclosure, and Quit.
+// group per target), actions (Open status page, Open log, Ping now), Settings disclosure, and Quit.
 //
 // Excluded from coverage as a real-host seam: SwiftUI layout wiring only.
 import AppKit
@@ -98,7 +98,7 @@ public struct MenuView: View {
   private var actions: some View {
     MenuGroup {
       MenuItem(
-        title: "Open Status Window",
+        title: "Open status page",
         symbol: "doc.text.magnifyingglass",
         shortcut: "o"
       ) { state.openStatusWindow() }
@@ -106,12 +106,12 @@ public struct MenuView: View {
         DismissibleNoteLine(text: failure) { state.dismissOpenStatusFailure() }
       }
       MenuItem(
-        title: "Open Log",
+        title: "Open log",
         symbol: "doc.plaintext",
         enabled: state.canOpenLog
       ) { state.openLog() }
       MenuItem(
-        title: "Ping Now",
+        title: "Ping now",
         symbol: "bolt.fill",
         trailingText: state.pingInFlight ? "Pinging…" : nil,
         closes: false,
@@ -122,7 +122,7 @@ public struct MenuView: View {
         DismissibleNoteLine(text: failure) { state.dismissPingFailure() }
       }
       MenuItem(
-        title: "Doctor / Preflight…",
+        title: "Doctor…",
         symbol: "stethoscope",
         shortcut: "d"
       ) {
@@ -131,7 +131,7 @@ public struct MenuView: View {
         NSApp.activate(ignoringOtherApps: true)
       }
       MenuItem(
-        title: "Edit Settings…",
+        title: "Edit settings…",
         symbol: "slider.horizontal.3",
         shortcut: "e"
       ) {

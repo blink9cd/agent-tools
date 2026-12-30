@@ -149,14 +149,21 @@ def build_parser(default_dir: Path) -> argparse.ArgumentParser:
             "scheduler without resetting targets; "
             "--mode doctor to run preflight checks; "
             "the scheduler runs --mode tick by itself; --mode status any time; "
-            "--mode uninstall to stop.\n\n"
-            "Exit codes: 0 success; 1 a ping failed, the scheduler did not confirm "
-            "the job, --mode status found a failure streak or signed-out target, or "
+            "--mode render-status to regenerate status.html without pinging; "
+            "--mode set-state-aside or --mode reset-config to recover an unreadable "
+            "state.json or config.json; --mode uninstall to stop.\n\n"
+            "Exit codes: 0 success; 1 a ping failed, a tick could not persist state, "
+            "log, or status.html, the scheduler did not confirm the job, "
+            "--mode render-status, --mode install, --mode apply-schedule, "
+            "--mode set-target, or --mode set-config could not write status.html, "
+            "--mode set-state-aside or --mode reset-config could not move or write the "
+            "file, --mode status found a failure streak or signed-out target, or "
             "--mode doctor reported a warning or failure; "
             "2 bad arguments, no install, an unreadable config or state file, or "
             "a Toolkit Launcher present but not healthy; 3 a tick given "
-            "--report-skip, --mode set-target, --mode set-config, --mode set-state-aside, "
-            "or --mode reset-config did nothing because another tick is running."
+            "--report-skip, --mode install, --mode set-target, --mode set-config, "
+            "--mode apply-schedule, --mode set-state-aside, or --mode reset-config "
+            "did nothing because another tick is running."
         ),
     )
     add_cli_arguments(parser, default_dir)
@@ -400,7 +407,8 @@ def main(argv: list[str] | None = None, *, seams: Seams | None = None) -> int:
         parser.error(problem)
     args.state_dir = resolve_state_dir(chosen)
     if (seams.out is None or seams.err is None) and _refuse_unsafe_state_dir(
-        args.state_dir, bind_streams(seams, sys.stdout, seams.err or sys.stderr)
+        args.state_dir,
+        bind_streams(seams, seams.out or sys.stdout, seams.err or sys.stderr),
     ):
         return EXIT_USAGE
     with contextlib.ExitStack() as stack:

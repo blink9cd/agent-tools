@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Mapping
 from dataclasses import replace
@@ -29,13 +30,14 @@ from _fakes import (  # noqa: E402 - same bootstrap
     SUCCESS_RESULT,
     RunResult,
     agy_usage_json,
+    allow_notifications,
     rate_limit_line,
     stream,
 )
 from _usage_fakes import make_usage  # noqa: E402 - same bootstrap
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
 import check_gap  # noqa: E402 - same bootstrap
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from state_store import (  # noqa: E402 - same bootstrap
     EMPTY_TARGET_STATE,
     TARGET_IDS,
@@ -115,8 +117,16 @@ class TickLockTest(_TickCase):
             finally:
                 holder.kill()
                 holder.wait(timeout=_CHILD_TIMEOUT_SECONDS)
-        with tick_lock(self.state_dir) as held:
-            self.assertTrue(held)
+        # On Windows, the kernel releases byte-range locks shortly after process exit.
+        deadline = time.monotonic() + 2.0
+        reacquired = False
+        while time.monotonic() < deadline:
+            with tick_lock(self.state_dir) as held:
+                if held:
+                    reacquired = True
+                    break
+            time.sleep(0.02)
+        self.assertTrue(reacquired)
 
 
 class OverlappingTickTest(_TickCase):
@@ -244,6 +254,7 @@ class PingNowLimitTest(_TickCase):
                 claude=replace(paused, usage=read), agy_gemini=slow, agy_3p=slow
             ),
         )
+        allow_notifications(self.state_dir)
         # Every command there is, each answering at the last moment: signed in again, the
         # pings through and confirmed, a usage read with no limits, and three notifications.
         answers: dict[tuple[str, str], list[RunResult]] = {
@@ -252,7 +263,7 @@ class PingNowLimitTest(_TickCase):
             _READ: [(0, "", "")],
             (FAKE_AGY, "usage"): [(0, agy_usage_json(), "")],
             (FAKE_AGY, "--print"): [(0, "{}", "")],
-            (desktop_notify.OSASCRIPT, "-e"): [(0, "", "")],
+            (app_handoff.OPEN, app_handoff.OPEN_BACKGROUND): [(0, "", "")],
         }
         seams, runner, _out, _err = make_seams(self.home, answers)
         self.assertEqual(main(self.argv, seams=seams), EXIT_OK)

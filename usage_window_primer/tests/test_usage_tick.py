@@ -29,7 +29,9 @@ from _fakes import (  # noqa: E402 - same bootstrap
     SUCCESS_RESULT,
     RunResult,
     agy_usage_json,
+    allow_notifications,
     rate_limit_line,
+    read_alert_notice,
     stream,
 )
 from _usage_fakes import (  # noqa: E402 - same bootstrap
@@ -40,7 +42,7 @@ from _usage_fakes import (  # noqa: E402 - same bootstrap
     make_usage,
 )
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from state_store import (  # noqa: E402 - same bootstrap
     EMPTY_TARGET_STATE,
     LOG_FILENAME,
@@ -358,24 +360,33 @@ class UsageTickTest(unittest.TestCase):
 
     def test_an_alert_uses_the_name_the_same_tick_read(self) -> None:
         install_config(self.state_dir, enabled=("agy_3p",), show_usage=("agy_3p",))
+        allow_notifications(self.state_dir)
         failing = replace(
             EMPTY_TARGET_STATE, last_outcome="failed", consecutive_failures=11
         )
         save_state(self.state_dir, make_state(agy_3p=failing))
         text = agy_usage_json(third_party_description=_MODELS)
-        osascript = desktop_notify.OSASCRIPT
         seams, runner, _out, _err = make_seams(
             self.home,
             {
                 _AGY_READ: [(0, text, "")],
                 _AGY_PING: [(1, "", "offline")],
-                (osascript, "-e"): [(0, "", "")],
+                (app_handoff.OPEN, app_handoff.OPEN_BACKGROUND): [(0, "", "")],
             },
         )
         argv = ["--mode", "tick", "--state-dir", str(self.state_dir)]
         self.assertEqual(main(argv, seams=seams), EXIT_FAILED)
-        self.assertIn(
-            "Antigravity Claude usage window primer is failing", runner.commands()[-1]
+        self.assertEqual(
+            runner.commands()[-1],
+            [
+                app_handoff.OPEN,
+                app_handoff.OPEN_BACKGROUND,
+                "usage-window-primer://alert",
+            ],
+        )
+        self.assertEqual(
+            read_alert_notice(self.state_dir)["title"],
+            "Antigravity Claude usage window primer is failing",
         )
         log = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")
         self.assertIn(" agy_3p failed ", log)

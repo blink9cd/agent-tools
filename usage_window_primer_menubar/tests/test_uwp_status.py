@@ -62,6 +62,13 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(report.exit_code, 1)
         self.assertIn(("primer_script", "missing"), report.rows)
 
+    def test_relative_primer_script_in_settings_needs_attention(self) -> None:
+        self.kit.put_app()
+        self.kit.write_settings({"format": 1, "primer_script": "relative/primer.py"})
+        report = uwp_status.gather_status(self.kit.host, self.kit.layout)
+        self.assertEqual(report.exit_code, 1)
+        self.assertIn(("primer_script", "missing"), report.rows)
+
     def test_legacy_bundle_in_data_dir_needs_attention(self) -> None:
         self.kit.put_app()
         legacy = self.kit.paths.legacy_bundle

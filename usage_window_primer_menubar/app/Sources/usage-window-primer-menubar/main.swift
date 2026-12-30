@@ -3,30 +3,52 @@
 //
 // Excluded from coverage as a real-host seam: SwiftUI and AppKit lifecycle only.
 import AppKit
+import MenubarKitCore
 import MenubarKitViews
+import PrimerCore
 import PrimerLive
 import SwiftUI
 
 private let standaloneMenuWindowID = "standalone-menu"
 
-/// App delegate that opens the standalone menu window when reopened from Spotlight or
-/// Applications.
+/// App delegate that handles `usage-window-primer://alert` hand-off URLs, re-syncs
+/// notification permission on activation, and opens the standalone menu window when reopened
+/// from Spotlight or Applications.
 @MainActor
 private final class UsageWindowPrimerAppDelegate: NSObject, NSApplicationDelegate {
   let state = AppState.live()
   var openStandaloneMenu: (@MainActor () -> Void)?
   private let fallbackMenuWindow = StandaloneMenuWindowController()
 
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    guard !LaunchContext.isLaunchAgent() else { return }
+    showStandaloneMenu()
+  }
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    if urls.contains(where: { AlertURL.isAlert($0, scheme: Settings.alertScheme) }) {
+      state.handleAlertURL()
+    }
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) {
+    state.syncNotificationPermission()
+  }
+
   func applicationShouldHandleReopen(
     _ sender: NSApplication, hasVisibleWindows flag: Bool
   ) -> Bool {
+    showStandaloneMenu()
+    return true
+  }
+
+  private func showStandaloneMenu() {
     if let openStandaloneMenu {
       openStandaloneMenu()
       NSApplication.shared.activate(ignoringOtherApps: true)
     } else {
       fallbackMenuWindow.show { MenuView(state: state) }
     }
-    return true
   }
 }
 

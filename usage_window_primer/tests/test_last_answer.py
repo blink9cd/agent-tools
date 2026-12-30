@@ -21,10 +21,15 @@ from _cli_fakes import (  # noqa: E402 - import follows the sys.path bootstrap a
     make_seams,
     make_state,
 )
-from _fakes import RunResult, agy_usage_json  # noqa: E402 - same bootstrap
+from _fakes import (  # noqa: E402 - same bootstrap
+    RunResult,
+    agy_usage_json,
+    allow_notifications,
+    read_alert_notice,
+)
 from _usage_fakes import WEEKLY_LIMIT, make_usage  # noqa: E402 - same bootstrap
 from failure_alert import alert_for_transition  # noqa: E402 - same bootstrap
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
     OUTCOME_LIMITED,
@@ -67,7 +72,7 @@ _AGY_READ = (FAKE_AGY, "usage")
 _AGY_PING = (FAKE_AGY, "--print")
 _CLAUDE_PING = (FAKE_CLAUDE, "-p")
 _CLAUDE_AUTH = (FAKE_CLAUDE, "auth")
-_NOTIFY = (desktop_notify.OSASCRIPT, "-e")
+_NOTIFY = (app_handoff.OPEN, app_handoff.OPEN_BACKGROUND)
 _SHOWN: RunResult = (0, "", "")
 _FLOOR = 0.2
 _BELOW_FLOOR: RunResult = (0, agy_usage_json(gemini_weekly_rem=0.1), "")
@@ -279,9 +284,11 @@ class LastAnswerTickTest(unittest.TestCase):
         now: datetime = FIXED_NOW,
     ) -> tuple[int, list[str]]:
         """Run one tick; its exit code and the messages it notified with."""
+        allow_notifications(self.state_dir)
         seams, runner, _out, _err = make_seams(self.home, answers, now=now)
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
-        sent = [argv[-1] for argv in runner.commands() if argv[0] == _NOTIFY[0]]
+        count = sum(1 for argv in runner.commands() if argv[0] == _NOTIFY[0])
+        sent = [read_alert_notice(self.state_dir)["message"]] * count if count else []
         return code, sent
 
     def _target(self, target_id: str) -> TargetState:

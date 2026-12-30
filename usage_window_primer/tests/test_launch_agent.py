@@ -7,6 +7,7 @@ agent list.
 from __future__ import annotations
 
 import json
+import os
 import plistlib
 import sys
 import tempfile
@@ -61,6 +62,9 @@ def _answers(**overrides: list[RunResult]) -> dict[tuple[str, str], list[RunResu
 class PlistTest(unittest.TestCase):
     """The plist, built for several poll intervals."""
 
+    @unittest.skipUnless(
+        os.name == "posix", "Homebrew opt symlink test requires POSIX symlinks"
+    )
     def test_a_homebrew_install_stores_the_paths_an_upgrade_keeps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp).resolve()
@@ -118,12 +122,12 @@ class PlistTest(unittest.TestCase):
             {
                 "Label": LAUNCHD_LABEL,
                 "ProgramArguments": [
-                    "/opt/fake/python3",
-                    "/opt/fake/usage_window_primer.py",
+                    str(Path("/opt/fake/python3")),
+                    str(Path("/opt/fake/usage_window_primer.py")),
                     "--mode",
                     "tick",
                     "--state-dir",
-                    "/opt/fake/state",
+                    str(state_dir),
                 ],
                 "StartCalendarInterval": [
                     {"Minute": 0},
@@ -132,8 +136,8 @@ class PlistTest(unittest.TestCase):
                     {"Minute": 45},
                 ],
                 "RunAtLoad": True,
-                "StandardOutPath": "/opt/fake/state/launchd.out.log",
-                "StandardErrorPath": "/opt/fake/state/launchd.err.log",
+                "StandardOutPath": str(state_dir / "launchd.out.log"),
+                "StandardErrorPath": str(state_dir / "launchd.err.log"),
             },
         )
 

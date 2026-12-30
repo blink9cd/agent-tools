@@ -51,6 +51,13 @@ private func validSettingsJSON(
   #expect(
     Settings.settingsRelativePath
       == "Library/Application Support/usage-window-primer-menubar/settings.json")
+  #expect(Settings.alertScheme == "usage-window-primer")
+  #expect(
+    AlertURL.isAlert(
+      URL(string: "usage-window-primer://alert")!, scheme: Settings.alertScheme))
+  #expect(
+    !AlertURL.isAlert(
+      URL(string: "other-scheme://alert")!, scheme: Settings.alertScheme))
 }
 
 @Test func malformedOrUnsupportedFormatSettingsAreRefused() {

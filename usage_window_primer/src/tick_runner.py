@@ -400,15 +400,25 @@ def _persist(
     state: PrimerState,
     results: Mapping[str, _TargetTickResult],
     ctx: TickContext,
-) -> None:
-    """Save *state*, log each of *results*, and redraw the page."""
+) -> bool:
+    """Save *state*, log each of *results*, and redraw the page; True if log/HTML failed."""
     save_state(ctx.state_dir, state)
+    had_error = False
     for res in results.values():
         if res.log_line is not None:
-            append_log(ctx.state_dir, res.log_line)
-    write_status_html(
-        ctx.state_dir, config, state, now=ctx.now, agent_enabled=ctx.agent_enabled
-    )
+            try:
+                append_log(ctx.state_dir, res.log_line)
+            except OSError as exc:
+                print(f"ERROR: could not append log: {exc}", file=ctx.err)
+                had_error = True
+    try:
+        write_status_html(
+            ctx.state_dir, config, state, now=ctx.now, agent_enabled=ctx.agent_enabled
+        )
+    except OSError as exc:
+        print(f"ERROR: could not write status page: {exc}", file=ctx.err)
+        had_error = True
+    return had_error
 
 
 def _notify_results(
@@ -425,6 +435,7 @@ def _notify_results(
             state.targets[tid],
             after[tid],
             res.alert_detail,
+            state_dir=ctx.state_dir,
             run=ctx.run,
             platform=ctx.platform,
             err=ctx.err,
@@ -439,12 +450,7 @@ def run_targets_tick(
     selected_targets: tuple[str, ...],
     ctx: TickContext,
 ) -> bool:
-    """Run one tick across *selected_targets*; return True if any target's ping failed.
-
-    A ping that only timed out counts once `slow_rule` says it is due a look.
-    ``enabled`` targets are pinged once ``start`` has passed; ``show_usage`` targets are
-    read whatever the start, since a read opens no window.
-    """
+    """Run one tick across *selected_targets*; return True if any target's ping failed."""
     state = count_after_gap(state, ctx.now, config.poll_minutes, selected_targets)
     pinged = _pinged_targets(config, selected_targets, ctx.now)
     shown = [tid for tid in selected_targets if config.targets[tid].show_usage]
@@ -465,20 +471,29 @@ def run_targets_tick(
     usage = _shared_usage(state, shown, latest_snapshot, ctx)
     recorded = PrimerState(targets=_merged_targets(state, results, usage))
     persisted = False
+    persist_error = False
     if usage or any(res.changed for res in results.values()):
-        _persist(config, recorded, results, ctx)
+        persist_error = _persist(config, recorded, results, ctx) or persist_error
         persisted = True
     # After the record: a notification that hangs or fails never costs state/logs.
     _notify_results(state, recorded.targets, results, ctx)
 
-    # Last: this starts a whole CLI, minutes at worst, and a tick stopped partway
-    # through it must not lose a ping already sent, or the next tick would send another.
+    # Last: runs a whole CLI, so record any ping above first to avoid double-pinging.
     claude = _claude_usage(config, recorded, shown, ctx)
     if claude:
-        _persist(config, PrimerState(_merged_targets(recorded, {}, claude)), {}, ctx)
+        merged = PrimerState(_merged_targets(recorded, {}, claude))
+        persist_error = _persist(config, merged, {}, ctx) or persist_error
         persisted = True
     if not persisted:
-        tray_view.write_tray_json(
-            ctx.state_dir, config, state, now=ctx.now, agent_enabled=ctx.agent_enabled
-        )
-    return any(res.failed for res in results.values())
+        try:
+            tray_view.write_tray_json(
+                ctx.state_dir,
+                config,
+                state,
+                now=ctx.now,
+                agent_enabled=ctx.agent_enabled,
+            )
+        except OSError as exc:
+            print(f"ERROR: could not write tray status: {exc}", file=ctx.err)
+            persist_error = True
+    return persist_error or any(res.failed for res in results.values())

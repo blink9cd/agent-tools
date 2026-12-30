@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
@@ -37,26 +37,47 @@ from tick_lock import run_exclusively
 from tick_mode import EXIT_SKIPPED
 
 
-def _free_path(state_dir: Path, name: str, now: datetime) -> Path:
-    """A name beside the file *name* that nothing has, dated *now*."""
+def _candidate_paths(state_dir: Path, name: str, now: datetime) -> Iterator[Path]:
+    """Yield dated backup paths beside *name* in *state_dir*, starting at *now*."""
     kind = name.removesuffix(".json")
     stem = f"{kind}.unreadable-{now.astimezone(UTC):%Y%m%dT%H%M%SZ}"
-    path, number = state_dir / f"{stem}.json", 1
-    while os.path.lexists(path):
+    yield state_dir / f"{stem}.json"
+    number = 2
+    while True:
+        yield state_dir / f"{stem}-{number}.json"
         number += 1
-        path = state_dir / f"{stem}-{number}.json"
-    return path
 
 
 def _move(state_dir: Path, name: str, now: datetime, err: TextIO) -> Path | None:
-    """Rename the file *name* aside; where it is now, or None after saying why not."""
-    kept = _free_path(state_dir, name, now)
-    try:
-        os.rename(state_dir / name, kept)
-    except OSError as exc:
-        print(f"ERROR: cannot move {name} aside: {exc}", file=err)
-        return None
-    return kept
+    """Move *name* aside atomically via hard-link+unlink (or rename fallback)."""
+    source = state_dir / name
+    for kept in _candidate_paths(state_dir, name, now):
+        try:
+            os.link(source, kept, follow_symlinks=False)
+        except FileExistsError:
+            continue
+        except (OSError, NotImplementedError):
+            if os.path.lexists(kept):
+                continue
+            # On linkless POSIX filesystems, os.rename can still overwrite an entry
+            # created after the lexists check above; Windows raises FileExistsError.
+            try:
+                os.rename(source, kept)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                print(f"ERROR: cannot move {name} aside: {exc}", file=err)
+                return None
+            return kept
+        try:
+            os.unlink(source)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                os.unlink(kept)
+            print(f"ERROR: cannot move {name} aside: {exc}", file=err)
+            return None
+        return kept
+    return None  # pragma: no cover - _candidate_paths is unbounded
 
 
 def set_state_aside(
@@ -123,7 +144,7 @@ def _reset_config(state_dir: Path, now: datetime, out: TextIO, err: TextIO) -> i
         write_status_html(
             state_dir, _defaults(), load_state(state_dir), now=now, agent_enabled=None
         )
-    except StoreError as exc:
+    except (StoreError, OSError) as exc:
         print(f"status.html was not drawn again: {exc}", file=err)
     print(
         f"{moved} and wrote the defaults, with every target's pings and usage off.",
@@ -158,19 +179,22 @@ def _write_defaults(state_dir: Path, err: TextIO) -> bool:
 def _replace_config(state_dir: Path, now: datetime, err: TextIO) -> Path | None:
     """Put the defaults in place of a bad config; where that one is now, or None."""
     config_file = state_dir / CONFIG_FILENAME
-    kept = _free_path(state_dir, CONFIG_FILENAME, now)
-    try:
-        # A link's own second name, never its target's.
-        os.link(config_file, kept, follow_symlinks=False)
-    except (OSError, NotImplementedError):
-        # A folder in its place, or a disk with no hard links.
-        return _rename_and_replace(state_dir, now, err)
-    if _write_defaults(state_dir, err):
-        return kept
-    # The bad file still has its own name; a second one that stays harms nothing.
-    with contextlib.suppress(OSError):
-        os.unlink(kept)
-    return None
+    for kept in _candidate_paths(state_dir, CONFIG_FILENAME, now):
+        try:
+            # A link's own second name, never its target's.
+            os.link(config_file, kept, follow_symlinks=False)
+        except FileExistsError:
+            continue
+        except (OSError, NotImplementedError):
+            # A folder in its place, or a disk with no hard links.
+            return _rename_and_replace(state_dir, now, err)
+        if _write_defaults(state_dir, err):
+            return kept
+        # The bad file still has its own name; a second one that stays harms nothing.
+        with contextlib.suppress(OSError):
+            os.unlink(kept)
+        return None
+    return None  # pragma: no cover - _candidate_paths is unbounded
 
 
 def _rename_and_replace(state_dir: Path, now: datetime, err: TextIO) -> Path | None:

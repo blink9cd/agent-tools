@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 import tempfile
 import unittest
@@ -117,13 +119,26 @@ class ResetConfigTest(unittest.TestCase):
             self.assertEqual(self.config_file.read_text(encoding="utf-8"), "{bad")
             raise KeyboardInterrupt
 
+        def copy_link(src: Path, dst: Path, *, follow_symlinks: bool = True) -> None:
+            del follow_symlinks
+            if Path(dst).exists():
+                raise FileExistsError(17, "exists")
+            Path(dst).write_bytes(Path(src).read_bytes())
+
+        link_cm = (
+            mock.patch.object(state_aside.os, "link", side_effect=copy_link)
+            if os.name != "posix"
+            else contextlib.nullcontext()
+        )
         with (
+            link_cm,
             mock.patch.object(state_aside, "save_config", side_effect=killed),
             self.assertRaises(KeyboardInterrupt),
         ):
             self.run_mode()
         self.assertEqual(self.config_file.read_text(encoding="utf-8"), "{bad")
-        code, said, _ran = self.run_mode()
+        with link_cm:
+            code, said, _ran = self.run_mode()
         self.assertEqual(code, EXIT_OK, said)
         self.assert_defaults()
 
@@ -200,6 +215,7 @@ class ResetConfigTest(unittest.TestCase):
         self.assertIsNotNone(load_config(self.state_dir))
         self.assertFalse((self.state_dir / "status.html").exists())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions check")
     def test_an_unsafe_folder_is_refused(self) -> None:
         self.damage()
         self.state_dir.chmod(0o777)

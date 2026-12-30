@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOL_ROOT))
@@ -38,7 +39,7 @@ from state_store import (  # noqa: E402 - same bootstrap
     save_state,
 )
 from status_html import STATUS_HTML_FILENAME  # noqa: E402 - same bootstrap
-from usage_window_primer import EXIT_OK, EXIT_USAGE, main  # noqa: E402 - same bootstrap
+from usage_window_primer import EXIT_FAILED, EXIT_OK, EXIT_USAGE, main  # noqa: E402 - same bootstrap
 
 
 class CliRenderStatusAndHooksTest(unittest.TestCase):
@@ -151,6 +152,32 @@ class CliRenderStatusAndHooksTest(unittest.TestCase):
             text = target.read_text(encoding="utf-8")
             self.assertIn("Usage window is open", text)
             self.assertIn("ping succeeded", text)
+
+    def test_mode_render_status_oserror_reports_error_and_exits_failed(self) -> None:
+        import cli_modes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            state_dir = Path(tmp) / "state"
+            install_config(state_dir)
+            answers = {
+                (ID_COMMAND, "-u"): [(0, "501\n", "")],
+                (LAUNCHCTL, "print"): [(0, "state = running\n", "")],
+            }
+            seams, _runner, out, err = make_seams(home, answers)
+            with mock.patch.object(
+                cli_modes,
+                "write_status_html",
+                side_effect=OSError(13, "permission denied"),
+            ):
+                code = main(
+                    ["--mode", "render-status", "--state-dir", str(state_dir)],
+                    seams=seams,
+                )
+            self.assertEqual(code, EXIT_FAILED)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("ERROR:", err.getvalue())
+            self.assertIn("permission denied", err.getvalue())
 
 
 if __name__ == "__main__":

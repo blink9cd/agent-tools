@@ -306,10 +306,11 @@ class ParserAndMainTest(unittest.TestCase):
         _backend(win_seams, for_install=True)
 
     def test_help_shows_defaults_and_prerequisites(self) -> None:
-        text = build_parser(Path("/opt/fake/state")).format_help()
+        default_dir = Path("/opt/fake/state")
+        text = build_parser(default_dir).format_help()
         for fragment in (
             "(default: 5)",
-            "(default: /opt/fake/state)",
+            f"(default: {default_dir})",
             "Prerequisites: macOS (a launchd user agent) or Windows (a Task Scheduler "
             "task)",
             "--mode apply-schedule to change schedule settings",

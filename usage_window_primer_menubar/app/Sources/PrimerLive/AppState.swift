@@ -158,6 +158,8 @@ public final class AppState: ObservableObject {
   var configBaseline = ConfigDraft(pollMinutes: 5, startText: "", targets: [])
   private var watch: FileWatch?
   private var tick: (any Cancellable)?
+  /// Native notification center bridge, configured beside `state.json`.
+  let notifier = MenubarNotifier(bundleID: Settings.loginLabel)
   var configWrites: [ConfigWrite] = []
 
   /// Create state from parsed settings and injected seams, building the initial menu.
@@ -219,12 +221,14 @@ public final class AppState: ObservableObject {
     bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
   }
 
-  /// Start watching `stateDir`, arm the 60-second clock tick, and query launchd overrides.
+  /// Start watching `stateDir`, arm the 60-second clock tick, sync notifications, and query
+  /// launchd overrides.
   func start() {
     let watchedFile = (stateDir as NSString).appendingPathComponent("state.json")
     let watch = FileWatch(file: watchedFile) { [weak self] in self?.reload() }
     watch.start()
     self.watch = watch
+    startNotifier(beside: watchedFile)
     tick = seams.clock.repeating(every: Self.tickSeconds) { [weak self] in self?.reload() }
     refreshSwitches()
   }
@@ -237,9 +241,11 @@ public final class AppState: ObservableObject {
     tick = nil
   }
 
-  /// Called when the user opens the menu: refresh files and launchd overrides.
+  /// Called when the user opens the menu: refresh files, notification permission, and launchd
+  /// overrides.
   func menuOpened() {
     reload()
+    syncNotificationPermission()
     refreshSwitches()
   }
 
@@ -291,12 +297,16 @@ public final class AppState: ObservableObject {
     logFilePath = updated.logFile
     primerLabel = updated.primerLabel
     settingsBannerDismissed = false
-    if dirChanged, watch != nil {
-      watch?.stop()
-      let watchedFile = (stateDir as NSString).appendingPathComponent("state.json")
-      let nextWatch = FileWatch(file: watchedFile) { [weak self] in self?.reload() }
-      nextWatch.start()
-      watch = nextWatch
+    if dirChanged {
+      notifier.reconfigure(stateDirectory: stateDir)
+      syncNotificationPermission()
+      if watch != nil {
+        watch?.stop()
+        let watchedFile = (stateDir as NSString).appendingPathComponent("state.json")
+        let nextWatch = FileWatch(file: watchedFile) { [weak self] in self?.reload() }
+        nextWatch.start()
+        watch = nextWatch
+      }
     }
     redraw()
   }
@@ -325,11 +335,6 @@ public final class AppState: ObservableObject {
         seams.openPath(statusHTMLPath)
       }
     }
-  }
-
-  /// Reveal the state directory in Finder.
-  func openStateFolder() {
-    seams.revealPath(stateDir)
   }
 
   /// Clear sticky status-window failure banner.
@@ -361,11 +366,6 @@ public final class AppState: ObservableObject {
 
   /// Clear `SettingsEditorView`'s save confirmation banner.
   func dismissConfigSaveMessage() { configSaveMessage = nil }
-
-  /// Open the primer log file via `MenuActions.open` (`PageOpenRoute.external`).
-  func openLog() {
-    seams.openPath(logFilePath)
-  }
 
   /// The menu for `read`, dropping from `acknowledgments` whatever it shows to be over.
   private static func menu(

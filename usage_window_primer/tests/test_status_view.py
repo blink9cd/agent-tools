@@ -247,7 +247,7 @@ class FormatStatusTest(unittest.TestCase):
         self.assertIn("guarded (weekly floor reached)", text)
         self.assertIn("scheduler (launchd agent)", text)
         self.assertIn("loaded", text)
-        self.assertIn("/opt/fake/state", text)
+        self.assertIn(str(Path("/opt/fake/state")), text)
 
     def test_formats_failing_signed_out_legacy_attempts_and_missing_config(
         self,

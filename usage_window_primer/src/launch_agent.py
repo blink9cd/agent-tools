@@ -116,7 +116,7 @@ def read_tray_bundle_ids(layout: Path | None) -> tuple[str, ...]:
     except FileNotFoundError:
         return ()
     except ReadRefused as exc:
-        if "is over " in str(exc):
+        if exc.reason == ReadRefused.REASON_TOO_LARGE:
             raise AgentError(
                 f"the tray layout {layout} is larger than {TRAY_LAYOUT_MAX_BYTES} bytes"
             ) from exc

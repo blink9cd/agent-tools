@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -79,14 +80,89 @@ class SetStateAsideTest(unittest.TestCase):
 
     def test_a_move_that_fails_says_so(self) -> None:
         self.damage("{")
-        with mock.patch.object(
-            state_aside.os, "rename", side_effect=PermissionError(13, "denied")
+        with (
+            mock.patch.object(
+                state_aside.os, "link", side_effect=OSError(18, "cross-device")
+            ),
+            mock.patch.object(
+                state_aside.os, "rename", side_effect=PermissionError(13, "denied")
+            ),
         ):
             code, said = self.run_mode()
         self.assertEqual(code, EXIT_FAILED)
         self.assertIn("denied", said)
         self.assertTrue(self.state_file.exists())
 
+    def test_move_retries_on_link_exists_and_handles_unlink_failure(self) -> None:
+        self.damage("{first")
+        first_aside = self.state_dir / f"{_ASIDE}.json"
+        first_aside.write_text("{occupied", encoding="utf-8", newline="\n")
+        # Simulate atomic link succeeding on the -2 candidate after FileExistsError.
+        calls = 0
+
+        def fake_link(src: Path, dst: Path, *, follow_symlinks: bool = True) -> None:
+            nonlocal calls
+            del follow_symlinks
+            calls += 1
+            if dst.exists():
+                raise FileExistsError(17, "exists")
+            dst.write_bytes(Path(src).read_bytes())
+
+        with mock.patch.object(state_aside.os, "link", side_effect=fake_link):
+            code, said = self.run_mode()
+        self.assertEqual(code, EXIT_OK)
+        self.assertGreaterEqual(calls, 2)
+        self.assertIn(f"{_ASIDE}-2.json", said)
+        self.assertEqual(
+            (self.state_dir / f"{_ASIDE}-2.json").read_text(encoding="utf-8"), "{first"
+        )
+
+        # Unlink failure after link cleans up the backup and reports the error.
+        self.damage("{second")
+        real_unlink = state_aside.os.unlink
+
+        def fail_source_unlink(path: Path | str) -> None:
+            if Path(path) == self.state_file:
+                raise PermissionError(13, "locked")
+            real_unlink(path)
+
+        with (
+            mock.patch.object(state_aside.os, "link", side_effect=fake_link),
+            mock.patch.object(state_aside.os, "unlink", side_effect=fail_source_unlink),
+        ):
+            code, said = self.run_mode()
+        self.assertEqual(code, EXIT_FAILED)
+        self.assertIn("locked", said)
+        self.assertTrue(self.state_file.exists())
+        self.assertFalse((self.state_dir / f"{_ASIDE}-3.json").exists())
+
+    def test_move_rename_fallback_retries_on_file_exists_error(self) -> None:
+        self.damage("{race")
+        real_rename = state_aside.os.rename
+        attempts = 0
+
+        def racing_rename(src: Path | str, dst: Path | str) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise FileExistsError(17, "exists")
+            real_rename(src, dst)
+
+        with (
+            mock.patch.object(
+                state_aside.os, "link", side_effect=OSError(18, "no links")
+            ),
+            mock.patch.object(state_aside.os, "rename", side_effect=racing_rename),
+        ):
+            code, said = self.run_mode()
+        self.assertEqual(code, EXIT_OK, said)
+        self.assertEqual(attempts, 2)
+        self.assertIn(f"{_ASIDE}-2.json", said)
+        self.assertEqual(
+            (self.state_dir / f"{_ASIDE}-2.json").read_text(encoding="utf-8"), "{race"
+        )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions check")
     def test_an_unsafe_folder_is_refused(self) -> None:
         self.damage("{")
         self.state_dir.chmod(0o777)

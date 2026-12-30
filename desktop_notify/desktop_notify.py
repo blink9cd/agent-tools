@@ -45,8 +45,9 @@ from typing import Final
 
 # The sibling libraries, resolved from this file's location.
 _HERE = Path(__file__).resolve().parent
+sys.path.append(str(_HERE))
 for _library in ("bounded_run", "help_formatter", "stdio_utf8"):
-    sys.path.insert(0, str(_HERE.parent / _library))
+    sys.path.append(str(_HERE.parent / _library))
 
 import help_formatter  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
@@ -59,6 +60,7 @@ class NotifyResult(enum.Enum):
     SHOWN = "shown"
     FAILED = "failed"
     UNSUPPORTED = "unsupported"
+    SKIPPED = "skipped"
 
 
 #: Runs one argv under a timeout in seconds, in an environment, and returns its exit code.
@@ -207,7 +209,7 @@ def _local_root(environ: Mapping[str, str]) -> PureWindowsPath | None:
     """The caller's SYSTEMROOT when it is a clean absolute local drive path, else None."""
     keys = _root_keys(environ)
     raw = environ[keys[0]] if keys else ""
-    if not raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+    if not raw or any(unicodedata.category(ch) in _HIDDEN_CATEGORIES for ch in raw):
         return None
     root = PureWindowsPath(raw)
     # A drive of exactly two characters is `X:`; a UNC share's drive is longer, and a
@@ -224,6 +226,11 @@ def _local_root(environ: Mapping[str, str]) -> PureWindowsPath | None:
 def system_root(environ: Mapping[str, str]) -> PureWindowsPath:
     """The Windows folder: the caller's SYSTEMROOT when local, else `SYSTEM_ROOT_FALLBACK`."""
     return _local_root(environ) or PureWindowsPath(SYSTEM_ROOT_FALLBACK)
+
+
+def allowlisted_darwin_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """Minimal allowlisted macOS child environment."""
+    return {k: v for k, v in environ.items() if k in _DARWIN_ENV_ALLOWLIST}
 
 
 def _allowlisted_win32_env(environ: Mapping[str, str]) -> dict[str, str]:
@@ -282,8 +289,7 @@ def notify_argv(
     title = safe_text(title, TITLE_LIMIT)
     body = safe_text(body, BODY_LIMIT)
     if platform == DARWIN:
-        env = {k: v for k, v in environ.items() if k in _DARWIN_ENV_ALLOWLIST}
-        return _darwin_argv(title, body), env
+        return _darwin_argv(title, body), allowlisted_darwin_env(environ)
     if platform == WIN32:
         env = _with_system_root(_allowlisted_win32_env(environ)) | {
             TITLE_VARIABLE: title,
@@ -340,7 +346,7 @@ def _cli_app_id(value: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     """The CLI's parser: every argument a named option."""
-    parser = argparse.ArgumentParser(
+    parser = stdio_utf8.EscapingArgumentParser(
         description="Show one desktop notification, or print the argv that would show it.",
         formatter_class=help_formatter.ReqAwareDefaultsFormatter,
         epilog=(
@@ -416,6 +422,14 @@ def main(
     print(result.value)
     return _EXIT_OK if result is NotifyResult.SHOWN else _EXIT_NOT_SHOWN
 
+
+# Re-exported after core definitions so `app_handoff` can share them without a cycle.
+from app_handoff import (  # noqa: E402 - intentional late re-export to avoid cycle
+    alert_url as alert_url,
+    app_notifications_allowed as app_notifications_allowed,
+    handoff as handoff,
+    notify_app as notify_app,
+)
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
     sys.exit(main())

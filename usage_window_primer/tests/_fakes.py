@@ -7,10 +7,16 @@ to emit, minus every request and session identifier.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import atomic_io as _atomic_io  # noqa: E402, F401 - puts atomic_write on sys.path
+import atomic_write  # noqa: E402 - atomic_io's bootstrap put it on sys.path
 
 RunResult = tuple[int, str, str]
 
@@ -155,3 +161,19 @@ class ScriptedRunner:
     def commands(self) -> list[list[str]]:
         """The argument vectors received, in order."""
         return [call.argv for call in self.calls]
+
+
+def allow_notifications(state_dir: Path, *, allowed: bool = True) -> None:
+    """Write `app-notifications.json` in *state_dir* so macOS handoff is allowed or skipped."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write.replace_text(
+        state_dir / "app-notifications.json",
+        json.dumps({"allowed": allowed}) + "\n",
+    )
+
+
+def read_alert_notice(state_dir: Path) -> dict[str, str]:
+    """Read and parse `alert-notice.json` from *state_dir*."""
+    data = json.loads((state_dir / "alert-notice.json").read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return {str(k): str(v) for k, v in data.items()}

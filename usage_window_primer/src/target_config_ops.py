@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import stat
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
+from atomic_io import read_bytes_nofollow
 from install_checks import (
     batch_shim_problem,
+    cli_binary_problem,
     locate_cli,
-    store_alias_problem,
     validate_last_run,
     validate_model,
     validate_prompt,
@@ -104,17 +104,14 @@ def build_installed_config(
     return PrimerConfig(poll_minutes=poll_minutes, start=start, targets=targets)
 
 
+#: Maximum accepted size for a recorded ``--ping-output-file`` (16 MiB).
+_PING_OUTPUT_MAX_BYTES: Final = 16 * 1024 * 1024
+
+
 def _is_valid_saved_binary(path_text: str, executable: str, platform: str) -> bool:
-    """Whether *path_text* is an existing regular file passing CLI checks."""
-    try:
-        info = Path(path_text).stat()
-    except OSError:
-        return False
-    if not stat.S_ISREG(info.st_mode):
-        return False
+    """Whether *path_text* is an existing executable regular file passing CLI checks."""
     return (
-        store_alias_problem(path_text, info.st_size, executable=executable) is None
-        and batch_shim_problem(path_text, platform, executable=executable) is None
+        cli_binary_problem(path_text, executable=executable, platform=platform) is None
     )
 
 
@@ -125,21 +122,23 @@ def _resolve_target_binary(
     which: Callable[[str], str | None],
     platform: str,
 ) -> str:
-    """Locate *target_id*'s CLI on PATH, or reuse a valid saved path for the same CLI."""
+    """Reuse a valid saved CLI path for *target_id*, or locate it on PATH."""
     exe = TARGET_EXECUTABLES[target_id]
+    existing_path = config.targets[target_id].binary_path
+    if existing_path is not None and _is_valid_saved_binary(
+        existing_path, exe, platform
+    ):
+        return existing_path
     try:
         return str(locate_cli(exe, which=which, platform=platform))
     except ValueError:
-        candidates = [config.targets[target_id].binary_path] + [
-            config.targets[tid].binary_path
-            for tid in TARGET_IDS
-            if tid != target_id and TARGET_EXECUTABLES[tid] == exe
-        ]
-        for candidate in candidates:
-            if candidate is not None and _is_valid_saved_binary(
-                candidate, exe, platform
-            ):
-                return candidate
+        for tid in TARGET_IDS:
+            if tid != target_id and TARGET_EXECUTABLES[tid] == exe:
+                candidate = config.targets[tid].binary_path
+                if candidate is not None and _is_valid_saved_binary(
+                    candidate, exe, platform
+                ):
+                    return candidate
         raise
 
 
@@ -224,8 +223,9 @@ def refuse_invalid_targets(
 def read_ping_output_file(path: Path, err: TextIO) -> str | None:
     """The recorded ping output in *path*, or None after reporting why it is unreadable."""
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        raw = read_bytes_nofollow(path, max_bytes=_PING_OUTPUT_MAX_BYTES).data
     except OSError as exc:
         reason = exc.strerror or str(exc)
         print(f"ERROR: --ping-output-file cannot be read ({reason}): {path}", file=err)
         return None
+    return raw.decode("utf-8", errors="replace")

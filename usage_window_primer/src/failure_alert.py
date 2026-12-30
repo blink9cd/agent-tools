@@ -2,8 +2,8 @@
 
 A tick that fails exits 1 and logs one line, but nothing reads the agent's log, state
 or exit code: a failure streak from an expired login once ran for days unnoticed. This
-module decides when a per-target streak deserves a notification and delegates platform
-command building to `desktop_notify`, naming the affected target (`display_name`).
+module decides when a per-target streak deserves a notification and delegates delivery
+to `desktop_notify.notify_app`, naming the affected target (`display_name`).
 
 The threshold is `ALERT_AFTER_FAILURES`: at the default 5-minute poll that is an hour
 of failed ticks while the machine is awake, long enough that a brief outage clears without a
@@ -12,20 +12,21 @@ within the hour. The counter a tick keeps only ever rises by one or starts over,
 streak crosses the threshold exactly once and clears exactly once: one notification
 each, never one per tick.
 
-The notification text is never spliced into script source: `desktop_notify` passes it as
-argv items to `osascript` on macOS and through environment variables to a constant
-PowerShell toast script on Windows, and every platform other than darwin and win32
-reports unsupported without running anything.
+On macOS `desktop_notify.notify_app` hands off alerts to `Usage Window Primer.app` via
+`app-notifications.json`, `alert-notice.json`, and `usage-window-primer://alert` (staying
+silent when permission is not granted, with no AppleScript fallback). On Windows it passes
+the text through environment variables to a constant PowerShell toast script, and every
+other platform reports unsupported without running anything.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
 # desktop_notify, at one fixed place: its folder directly under the repository root,
 # as process_run places bounded_run, and for the same reason.
@@ -44,11 +45,11 @@ from target_names import display_name
 from window_rules import OUTCOME_WEEKLY_GUARDED
 
 ALERT_AFTER_FAILURES = 12  # an hour of 5-minute ticks while awake
-NOTIFY_TIMEOUT_SECONDS = desktop_notify.NOTIFY_TIMEOUT_S
+#: Custom URL scheme handled by `Usage Window Primer.app` for native macOS alerts.
+ALERT_SCHEME: Final = "usage-window-primer"
 # A notification is a glance, not a record: usage_window_primer.log carries the longer detail.
 _MESSAGE_MAX_CHARS = 200
 _DEFAULT_SIGN_IN_HINT = "Sign in to resume."
-_EXIT_OK = 0
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,7 @@ def notify_transition(
     after: TargetState,
     detail: str,
     *,
+    state_dir: Path,
     run: Runner,
     platform: str,
     err: TextIO,
@@ -226,7 +228,9 @@ def notify_transition(
     alert = alert_for_transition(before, after, detail, target_id=target_id)
     if alert is None:
         return
-    problem = send_alert(run, alert, platform=platform, environ=environ)
+    problem = send_alert(
+        run, alert, state_dir=state_dir, platform=platform, environ=environ
+    )
     if problem is not None:
         print(f"WARNING: could not show the alert notification: {problem}", file=err)
 
@@ -236,45 +240,48 @@ def is_failing(consecutive_failures: int) -> bool:
     return consecutive_failures >= ALERT_AFTER_FAILURES
 
 
-def build_notify_command(
-    alert: Alert,
-    *,
-    platform: str = sys.platform,
-    environ: Mapping[str, str] | None = None,
-) -> tuple[list[str], dict[str, str]] | None:
-    """The argv and child environment that show *alert* on *platform*, else None.
-
-    Delegates to `desktop_notify.notify_argv`, which passes the text as argv items on
-    macOS and through environment variables to a constant PowerShell script on Windows.
-    """
-    return desktop_notify.notify_argv(
-        alert.title,
-        alert.message,
-        platform=platform,
-        environ=os.environ if environ is None else environ,
-    )
-
-
 def send_alert(
     run: Runner,
     alert: Alert,
     *,
+    state_dir: Path,
     platform: str = sys.platform,
     environ: Mapping[str, str] | None = None,
 ) -> str | None:
-    """Show *alert* through *run*; None when the notifier accepted it, else why not.
+    """Show *alert* through `desktop_notify.notify_app`; None when accepted or skipped.
 
-    Never raises for a failed run: *run* reports a missing notifier as exit 127 and a
-    hung one as a timeout exit, and the caller only reports the problem. An alert from
-    `alert_for` holds only printable text, and `desktop_notify` also escapes hidden
-    characters before building the command. On an unsupported platform nothing is run
-    and the answer names the platform.
+    Never raises for a failed run: *run* reports a missing launcher as exit 127 and a
+    hung one as a timeout exit, and the caller only reports the problem. On macOS,
+    notifications are handed off to `Usage Window Primer.app` via *state_dir* and
+    `ALERT_SCHEME` when `app-notifications.json` allows them, and stay silent otherwise.
+    On an unsupported platform nothing is run and the answer names the platform.
     """
-    built = build_notify_command(alert, platform=platform, environ=environ)
-    if built is None:
-        return f"alert notifications are not supported on {platform}"
-    argv, env = built
-    code, _out, err = run(argv, NOTIFY_TIMEOUT_SECONDS, env, None)
-    if code == _EXIT_OK:
+    last_code: int | None = None
+    last_err = ""
+
+    def _run_cmd(argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> int:
+        nonlocal last_code, last_err
+        code, _out, err = run(list(argv), timeout, dict(env), None)
+        last_code = code
+        last_err = err
+        return code
+
+    result = desktop_notify.notify_app(
+        alert.title,
+        alert.message,
+        state=state_dir,
+        scheme=ALERT_SCHEME,
+        platform=platform,
+        run=_run_cmd,
+        environ=os.environ if environ is None else environ,
+    )
+    if result in (
+        desktop_notify.NotifyResult.SHOWN,
+        desktop_notify.NotifyResult.SKIPPED,
+    ):
         return None
-    return f"exit {code}: {' '.join(err.split())}"
+    if result is desktop_notify.NotifyResult.UNSUPPORTED:
+        return f"alert notifications are not supported on {platform}"
+    if last_code is not None:
+        return f"exit {last_code}: {' '.join(last_err.split())}"
+    return "could not write alert notice"

@@ -1,8 +1,9 @@
 """`build`: the tray's bundle options, its app icon among them, handed to `menubar_kit`.
 
 The build itself is the menu-bar kit's `mk_bundle`. This module supplies what is the
-tray's own: the hardened runtime, the Info.plist key naming the app's icon
-(`CFBundleIconFile`), and the resources step that supplies ``AppIcon.icns`` through
+tray's own: the hardened runtime, the Info.plist keys naming the app's icon
+(`CFBundleIconFile`) and its `usage-window-primer://` URL scheme (`CFBundleURLTypes`) for
+alert notification hand-off, and the resources step that supplies ``AppIcon.icns`` through
 signed_app's `app_icon`. By default it copies the pre-rendered ``icon/AppIcon.icns``
 beside the two committed SVG drawings (`uwp_icon` writes them, through
 ``--mode icon-write``; never edit them by hand); when ``AppIcon.icns`` is absent or
@@ -51,10 +52,24 @@ def icon_resources(
     return {app_icon.ICNS_NAME: icns}
 
 
-#: The menu-bar bundle with the hardened runtime and the app's icon.
+#: The custom URL scheme the app registers for primer alert notification hand-off.
+URL_SCHEME: Final = "usage-window-primer"
+#: The URL type identifier registered in Info.plist.
+URL_TYPE_NAME: Final = "local.usage-window-primer.menubar"
+#: The menu-bar bundle with the hardened runtime, the app's icon, and its URL scheme.
 OPTIONS: Final[mk_bundle.BundleOptions] = mk_bundle.BundleOptions(
     hardened_runtime=True,
-    plist_extra=MappingProxyType({"CFBundleIconFile": app_icon.ICON_FILE_KEY}),
+    plist_extra=MappingProxyType(
+        {
+            "CFBundleIconFile": app_icon.ICON_FILE_KEY,
+            "CFBundleURLTypes": [
+                {
+                    "CFBundleURLName": URL_TYPE_NAME,
+                    "CFBundleURLSchemes": [URL_SCHEME],
+                }
+            ],
+        }
+    ),
     resources=icon_resources,
 )
 

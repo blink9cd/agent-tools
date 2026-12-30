@@ -31,11 +31,14 @@ from _fakes import (  # noqa: E402 - same bootstrap
     SUCCESS_RESULT,
     RunResult,
     ScriptedRunner,
+    allow_notifications,
     rate_limit_line,
+    read_alert_notice,
     stream,
 )
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
-from desktop_notify import OSASCRIPT as _OSASCRIPT, powershell_path  # noqa: E402 - same bootstrap
+from app_handoff import OPEN as _OPEN, OPEN_BACKGROUND as _OPEN_BG  # noqa: E402 - same bootstrap
+from desktop_notify import powershell_path  # noqa: E402 - same bootstrap
 from usage_window_primer import (  # noqa: E402 - same bootstrap
     EXIT_FAILED,
     EXIT_OK,
@@ -318,6 +321,9 @@ class TickTest(unittest.TestCase):
         # The OSError text already names the file; the message must not repeat it.
         self.assertEqual(err.count(missing), 1)
 
+    @unittest.skipUnless(
+        os.name == "posix", "POSIX mode bits do not block reads on Windows"
+    )
     @unittest.skipIf(_RUNNING_AS_ROOT, "root reads a file whatever its mode bits say")
     def test_an_unreadable_ping_output_file_exits_2(self) -> None:
         # Exit 1 means "a ping failed"; a file that exists but cannot be read is a bad
@@ -329,8 +335,7 @@ class TickTest(unittest.TestCase):
         try:
             code, commands, err = self._tick({}, "--ping-output-file", str(recorded))
         finally:
-            # Restored here rather than in a cleanup: cleanups run after tearDown has
-            # already removed the directory.
+            # Restored before tearDown removes the directory.
             recorded.chmod(stat.S_IRUSR | stat.S_IWUSR)
         self.assertEqual((code, commands), (EXIT_USAGE, []))
         self.assertIn("--ping-output-file", err)
@@ -347,6 +352,7 @@ class TickAlertTest(unittest.TestCase):
         self.state_dir = (self.home / "state").resolve()
         self.state_dir.mkdir(mode=PRIVATE_DIR_MODE)
         install_config(self.state_dir)
+        allow_notifications(self.state_dir)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -365,27 +371,28 @@ class TickAlertTest(unittest.TestCase):
     def _tick(
         self, ping: RunResult, notify: RunResult = _SHOWN, platform: str = "darwin"
     ) -> tuple[int, list[list[str]], str]:
-        answers = {(_OSASCRIPT, "-e"): [notify], (FAKE_CLAUDE, "-p"): [ping]}
+        answers = {(_OPEN, _OPEN_BG): [notify], (FAKE_CLAUDE, "-p"): [ping]}
         seams, runner, _out, err = make_seams(self.home, answers, platform=platform)
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
         return code, runner.commands(), err.getvalue()
 
     def _notifications(self, commands: list[list[str]]) -> list[list[str]]:
-        return [argv for argv in commands if argv[0] == _OSASCRIPT]
+        return [argv for argv in commands if argv[0] == _OPEN]
+
+    def _assert_notified(
+        self, commands: list[list[str]], title: str, message: str
+    ) -> None:
+        url = "usage-window-primer://alert"
+        self.assertEqual(self._notifications(commands), [[_OPEN, _OPEN_BG, url]])
+        notice = read_alert_notice(self.state_dir)
+        self.assertEqual((notice["title"], notice["message"]), (title, message))
 
     def test_the_failure_that_starts_a_streak_notifies_once(self) -> None:
         self._save_failures(11)
         code, commands, err = self._tick(_OFFLINE)
-        self.assertEqual(code, EXIT_FAILED)
-        (notification,) = self._notifications(commands)
-        self.assertEqual(
-            notification[-2:],
-            [
-                _FAILING_TITLE,
-                "Claude: no ping has got through in 12 tries. Latest: exit 1: offline",
-            ],
-        )
-        self.assertEqual(err, "")
+        self.assertEqual((code, err), (EXIT_FAILED, ""))
+        msg = "Claude: no ping has got through in 12 tries. Latest: exit 1: offline"
+        self._assert_notified(commands, _FAILING_TITLE, msg)
 
     def test_win32_notifies_through_powershell_and_unsupported_warns(self) -> None:
         self._save_failures(11)
@@ -414,14 +421,8 @@ class TickAlertTest(unittest.TestCase):
         self._save_failures(12)
         code, commands, _err = self._tick((0, _OK_STREAM, ""))
         self.assertEqual(code, EXIT_OK)
-        (notification,) = self._notifications(commands)
-        self.assertEqual(
-            notification[-2:],
-            [
-                _RECOVERED_TITLE,
-                "Claude: a ping got through after 12 tries that did not.",
-            ],
-        )
+        msg = "Claude: a ping got through after 12 tries that did not."
+        self._assert_notified(commands, _RECOVERED_TITLE, msg)
 
     def test_a_lone_surrogate_in_the_cli_error_still_logs_and_notifies(self) -> None:
         # The detail quotes the CLI's own result text. A lone surrogate there must not
@@ -433,8 +434,8 @@ class TickAlertTest(unittest.TestCase):
         self.assertEqual(code, EXIT_FAILED)
         log = (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8")
         self.assertEqual(len(log.splitlines()), 1)
-        (notification,) = self._notifications(commands)
-        self.assertNotIn(_LONE_SURROGATE, notification[-1])
+        self.assertEqual(len(self._notifications(commands)), 1)
+        self.assertNotIn(_LONE_SURROGATE, read_alert_notice(self.state_dir)["message"])
 
     def _recorded(self) -> tuple[bytes, bytes]:
         return (
@@ -443,8 +444,8 @@ class TickAlertTest(unittest.TestCase):
         )
 
     def test_a_refused_notification_changes_nothing_but_a_warning(self) -> None:
-        # The live agent must keep its exit code, state and log whatever osascript does:
-        # a refusal, or a missing osascript, which the runner reports as exit 127.
+        # The live agent must keep its exit code, state and log whatever the launcher does:
+        # a refusal, or a missing launcher, which the runner reports as exit 127.
         self._save_failures(11)
         shown_code, _commands, shown_err = self._tick(_OFFLINE)
         shown = self._recorded()
@@ -467,7 +468,7 @@ class TickAlertTest(unittest.TestCase):
         # timeout, or kills the process, must never cost the record.
         self._save_failures(11)
         scripted = ScriptedRunner(
-            {(FAKE_CLAUDE, "-p"): [_OFFLINE], (_OSASCRIPT, "-e"): [_SHOWN]}
+            {(FAKE_CLAUDE, "-p"): [_OFFLINE], (_OPEN, _OPEN_BG): [_SHOWN]}
         )
         seen: list[tuple[int, bool]] = []
 
@@ -477,12 +478,11 @@ class TickAlertTest(unittest.TestCase):
             env: Mapping[str, str] | None,
             cwd: Path | None,
         ) -> RunResult:
-            if argv[0] == _OSASCRIPT:
+            if argv[0] == _OPEN:
+                target = load_state(self.state_dir).targets["claude"]
                 seen.append(
                     (
-                        load_state(self.state_dir)
-                        .targets["claude"]
-                        .consecutive_failures,
+                        target.consecutive_failures,
                         (self.state_dir / LOG_FILENAME).exists(),
                     )
                 )

@@ -108,14 +108,18 @@ login. It also includes an in-app **Doctor / Preflight** window with inline reco
 Settings** window with save-time validation, atomic delta saves, CLI path detection and picker,
 and scheduler lifecycle controls (**Install / Reinstall**, **Apply Schedule**, and
 **Uninstall Scheduler**).
-It needs macOS 14 or newer, Python 3.12 or newer, Xcode or the Xcode Command
-Line Tools (`swift` and `codesign`), and a code-signing certificate in your keychain (a
-self-signed Code Signing certificate from Keychain Access → Certificate Assistant works).
+It needs macOS 14 or newer, Python 3.12 or newer, and Xcode or the Xcode Command
+Line Tools (`swift` and `codesign`). A code-signing certificate in your keychain (a
+self-signed Code Signing certificate from Keychain Access → Certificate Assistant works)
+is optional for local builds and installs (falling back to ad-hoc signing `-` with a
+warning when absent, and required when `--signing-config`, `--secure-timestamp`, or
+`--notarize-profile` is passed), but recommended for a stable identity across updates.
 A pre-rendered `AppIcon.icns` ships beside the SVG drawings, so Inkscape is only needed
 if you edit the SVGs and regenerate `AppIcon.icns` (see *The app icon* in
 [`usage_window_primer_menubar/menubar.md`](usage_window_primer_menubar/menubar.md)).
-Create `~/.config/swift_gate` (for example, `mkdir -p ~/.config/swift_gate`) and name the
-certificate in `~/.config/swift_gate/signing.toml`, outside every checkout. Keep it a
+To use a signing identity, create `~/.config/swift_gate` (for example,
+`mkdir -p ~/.config/swift_gate`) and name the certificate in
+`~/.config/swift_gate/signing.toml`, outside every checkout. Keep it a
 regular file (not a symlink) owned by you and not writable by group or others (for
 example, `chmod 600 ~/.config/swift_gate/signing.toml`):
 
@@ -168,10 +172,11 @@ reset time is missing, the tool falls back to the ping time plus five hours.
   login.
 - A ping can run slowly under launchd; it is bounded at 120 seconds and retried.
 - After 12 pings in a row that did not get through, whether they failed or timed out, it
-  shows a notification through `desktop_notify` (`osascript` on macOS, Windows PowerShell
-  5.1 toasts on Windows). The `desktop_notify` toast smoke check passed on Windows 11 Pro
-  (2026-12-23); the primer's 12-try alert notification has not yet been confirmed live under
-  launchd.
+  hands the alert off to `Usage Window Primer.app` on macOS (silent when notification
+  permission is not granted, with no `osascript` fallback) and shows a Windows PowerShell
+  5.1 toast through `desktop_notify` on Windows. The `desktop_notify` toast smoke check
+  passed on Windows 11 Pro (2026-12-23); the primer's 12-try alert notification has not yet
+  been confirmed live under launchd.
 
 ### Use at your own risk
 

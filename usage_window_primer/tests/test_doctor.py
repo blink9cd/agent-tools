@@ -173,35 +173,36 @@ class DoctorModeTest(unittest.TestCase):
         self.assertEqual(by_id["state"]["status"], "fail")
         self.assertNotIn("--mode", out.getvalue())
 
-    def test_missing_or_non_executable_cli_binary_reports_fail(self) -> None:
+    def _assert_cli_binary_fails(self, path: Path) -> None:
+        install_config(self.state_dir, enabled=("claude",), claude_path=str(path))
+        seams, _runner, out, _err = make_seams(
+            self.home, _loaded_launchd(), claude=None
+        )
+        code = main(
+            [
+                "--mode",
+                "doctor",
+                "--state-dir",
+                str(self.state_dir),
+                "--format",
+                "json",
+            ],
+            seams=seams,
+        )
+        self.assertEqual(code, EXIT_FAILED)
+        by_id = {c["id"]: c for c in json.loads(out.getvalue())["checks"]}
+        self.assertEqual(by_id["cli_claude"]["status"], "fail")
+        self.assertNotIn("--mode", out.getvalue())
+
+    def test_missing_cli_binary_reports_fail(self) -> None:
+        self._assert_cli_binary_fails(self.bin_dir / "gone_claude")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX execute bit check")
+    def test_non_executable_cli_binary_reports_fail(self) -> None:
         non_exec = self.bin_dir / "non_exec_claude"
         non_exec.write_bytes(b"#!/bin/sh\n")
         non_exec.chmod(0o644)
-        missing = self.bin_dir / "gone_claude"
-        for label, path in (("missing", missing), ("non_exec", non_exec)):
-            with self.subTest(case=label):
-                install_config(
-                    self.state_dir, enabled=("claude",), claude_path=str(path)
-                )
-                seams, _runner, out, _err = make_seams(
-                    self.home, _loaded_launchd(), claude=None
-                )
-                code = main(
-                    [
-                        "--mode",
-                        "doctor",
-                        "--state-dir",
-                        str(self.state_dir),
-                        "--format",
-                        "json",
-                    ],
-                    seams=seams,
-                )
-                self.assertEqual(code, EXIT_FAILED)
-                payload = json.loads(out.getvalue())
-                by_id = {c["id"]: c for c in payload["checks"]}
-                self.assertEqual(by_id["cli_claude"]["status"], "fail")
-                self.assertNotIn("--mode", out.getvalue())
+        self._assert_cli_binary_fails(non_exec)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permissions check")
     def test_unsafe_state_dir_permissions_reports_fail(self) -> None:

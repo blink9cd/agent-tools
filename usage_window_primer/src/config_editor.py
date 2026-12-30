@@ -9,17 +9,13 @@ atomically in one write.
 from __future__ import annotations
 
 import json
-import os
-import stat
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
 from typing import TextIO
 
 from install_checks import (
-    batch_shim_problem,
-    store_alias_problem,
+    cli_binary_problem,
     validate_model,
     validate_prompt,
     validate_weekly_floor,
@@ -70,36 +66,26 @@ def _validate_explicit_binary(target_id: str, raw_path: object, platform: str) -
         or has_unsafe_character(raw_path)
     ):
         raise ValueError(f"target {target_id!r} binary_path is invalid")
-    if not Path(raw_path).is_absolute():
-        raise ValueError(f"target {target_id!r} binary_path must be an absolute path")
     exe = TARGET_EXECUTABLES[target_id]
-    try:
-        info = Path(raw_path).stat()
-    except OSError as exc:
-        raise ValueError(
-            f"target {target_id!r} binary_path cannot be read: {exc}"
-        ) from exc
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError(f"target {target_id!r} binary_path is not a regular file")
-    problem = store_alias_problem(
-        raw_path, info.st_size, executable=exe
-    ) or batch_shim_problem(raw_path, platform, executable=exe)
+    problem = cli_binary_problem(raw_path, executable=exe, platform=platform)
     if problem is not None:
-        raise ValueError(problem)
-    if platform != "win32" and not os.access(raw_path, os.X_OK):
-        raise ValueError(f"target {target_id!r} binary_path is not executable")
+        raise ValueError(f"target {target_id!r} binary_path: {problem}")
     return raw_path
 
 
 def _update_target_from_mapping(
-    config: PrimerConfig,
+    existing: TargetConfig,
     target_id: str,
     raw: object,
     *,
-    which: Callable[[str], str | None],
     platform: str,
-) -> TargetConfig:
-    """Validate one target dictionary from ``--config-json`` against *config*."""
+) -> tuple[TargetConfig, bool]:
+    """Validate one target dictionary from ``--config-json`` against *existing*.
+
+    Returns ``(updated_target, needs_binary_resolution)`` so callers can validate
+    all targets and record explicit ``binary_path`` overrides before resolving
+    auto-discovered binaries (keeping sibling reuse order-independent).
+    """
     if not isinstance(raw, Mapping):
         raise ValueError(f"target {target_id!r} must be a JSON object")
     unknown = set(raw) - _ALLOWED_TARGET_KEYS
@@ -107,7 +93,6 @@ def _update_target_from_mapping(
         raise ValueError(
             f"target {target_id!r} has unknown field(s): {', '.join(sorted(unknown))}"
         )
-    existing = config.targets[target_id]
     new_enabled = _bool_field(target_id, raw, "enabled")
     enabled = existing.enabled if new_enabled is None else new_enabled
     new_show_usage = _bool_field(target_id, raw, "show_usage")
@@ -127,26 +112,30 @@ def _update_target_from_mapping(
     floor = existing.weekly_floor
     if "weekly_floor" in raw:
         floor = validate_weekly_floor(raw["weekly_floor"])
+    needs_resolution = False
+    explicit_clear = "binary_path" in raw and raw["binary_path"] is None
     if "binary_path" in raw and raw["binary_path"] is not None:
         binary_path: str | None = _validate_explicit_binary(
             target_id, raw["binary_path"], platform
         )
     elif enabled or show_usage:
-        binary_path = _resolve_target_binary(
-            config, target_id, which=which, platform=platform
-        )
-    elif "binary_path" in raw:
+        binary_path = None if explicit_clear else existing.binary_path
+        needs_resolution = True
+    elif explicit_clear:
         binary_path = None
     else:
         binary_path = existing.binary_path
-    return replace(
-        existing,
-        enabled=enabled,
-        binary_path=binary_path,
-        model=model,
-        prompt=prompt,
-        weekly_floor=floor,
-        show_usage=show_usage,
+    return (
+        replace(
+            existing,
+            enabled=enabled,
+            binary_path=binary_path,
+            model=model,
+            prompt=prompt,
+            weekly_floor=floor,
+            show_usage=show_usage,
+        ),
+        needs_resolution,
     )
 
 
@@ -186,12 +175,24 @@ def _apply_config_json(
         raw_targets = parsed["targets"]
         if not isinstance(raw_targets, dict):
             raise ValueError("targets must be a JSON object")
+        needs_resolve: list[str] = []
         for tid, tdata in raw_targets.items():
             if tid not in _TARGET_ID_SET:
                 raise ValueError(f"unknown target {tid!r}")
-            targets[tid] = _update_target_from_mapping(
-                config, tid, tdata, which=which, platform=platform
+            updated_target, should_resolve = _update_target_from_mapping(
+                targets[tid], tid, tdata, platform=platform
             )
+            targets[tid] = updated_target
+            if should_resolve:
+                needs_resolve.append(tid)
+        for tid in needs_resolve:
+            resolved_path = _resolve_target_binary(
+                replace(config, targets=targets),
+                tid,
+                which=which,
+                platform=platform,
+            )
+            targets[tid] = replace(targets[tid], binary_path=resolved_path)
     return replace(config, poll_minutes=poll_minutes, start=start, targets=targets)
 
 

@@ -66,6 +66,8 @@ else:  # pragma: only-on posix
 def resolve_state_dir(chosen: Path) -> Path:
     """Resolve *chosen*'s parent without following a symlink at *chosen* itself."""
     expanded = chosen.expanduser()
+    if expanded.name == ".." or not expanded.name:
+        return expanded.resolve()
     return expanded.parent.resolve() / expanded.name
 
 

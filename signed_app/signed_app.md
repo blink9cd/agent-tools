@@ -25,7 +25,7 @@ uses them.
 
 The modules live in `src/`. A caller reaches them by importing `signed_app.py`, the front
 module beside it, which puts `src/` on `sys.path` and then the shared libraries those
-modules import (`bounded_run`, `launchd_agent`, swift_gate's `src/`, and `inkscape_locate`),
+modules import (`atomic_write`, `bounded_run`, `launchd_agent`, swift_gate's `src/`, and `inkscape_locate`),
 each at one fixed place directly under the project root. `usage_window_primer_menubar` finds
 `signed_app.py` the same way, in the folder of that name at the root.
 

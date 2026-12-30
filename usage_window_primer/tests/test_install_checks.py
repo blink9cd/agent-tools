@@ -213,7 +213,8 @@ class LocateClaudeTest(unittest.TestCase):
         )
 
     def test_locate_cli_finds_named_binary_via_env_path(self) -> None:
-        agy = self._file("bin/agy", b"#!/bin/sh\n")
+        exe_name = "agy.exe" if sys.platform == "win32" else "agy"
+        agy = self._file(f"bin/{exe_name}", b"#!/bin/sh\n")
         agy.chmod(0o755)
         located = locate_cli("agy", env={"PATH": str(agy.parent)})
         self.assertIsInstance(located, Path)
@@ -227,6 +228,20 @@ class LocateClaudeTest(unittest.TestCase):
         shim = self._file("npm/agy.cmd", b"@echo off\r\n")
         with self.assertRaisesRegex(ValueError, "agy.exe"):
             locate_cli("agy", which=lambda _name: str(shim), platform="win32")
+
+    def test_cli_binary_problem_rejects_relative_and_directory_paths(self) -> None:
+        from install_checks import cli_binary_problem
+
+        self.assertIsNotNone(
+            cli_binary_problem(
+                "relative/claude", executable="claude", platform="darwin"
+            )
+        )
+        folder = Path(self._tmp.name) / "bin_dir"
+        folder.mkdir()
+        self.assertIsNotNone(
+            cli_binary_problem(str(folder), executable="claude", platform="darwin")
+        )
 
 
 class LastRunTest(unittest.TestCase):

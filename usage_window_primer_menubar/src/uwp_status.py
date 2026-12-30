@@ -58,7 +58,11 @@ def check_settings(settings_file: Path) -> Checked:
             _attention(f"the settings file is missing or unreadable: {settings_file}")
         ]
     primer = document.get(uwp_install.PRIMER_SCRIPT_KEY)
-    if not isinstance(primer, str) or not Path(primer).is_file():
+    if (
+        not isinstance(primer, str)
+        or not Path(primer).is_absolute()
+        or not Path(primer).is_file()
+    ):
         return [("settings", "readable"), ("primer_script", "missing")], [
             _attention(
                 "the settings name no usage_window_primer.py that exists, so Ping Now "

@@ -28,11 +28,12 @@ from _fakes import (  # noqa: E402 - same bootstrap
     RESET_EPOCH,
     SUCCESS_RESULT,
     ScriptedRunner,
+    allow_notifications,
     rate_limit_line,
     stream,
 )
 from failure_alert import alert_for_transition  # noqa: E402 - same bootstrap
-from desktop_notify import OSASCRIPT  # noqa: E402 - failure_alert's bootstrap
+from app_handoff import OPEN, OPEN_BACKGROUND  # noqa: E402 - failure_alert's bootstrap
 from launch_agent import ID_COMMAND, LAUNCHCTL  # noqa: E402 - same bootstrap
 from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
@@ -342,6 +343,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
         self.home = Path(self._tmp.name)
         self.state_dir = (self.home / "state").resolve()
         self.state_dir.mkdir(mode=PRIVATE_DIR_MODE)
+        allow_notifications(self.state_dir)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -352,7 +354,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
             self.home,
             {
                 (FAKE_CLAUDE, "-p"): [(1, _AUTH_ERROR_STREAM, "")],
-                (OSASCRIPT, "-e"): [(0, "", "")],
+                (OPEN, OPEN_BACKGROUND): [(0, "", "")],
             },
         )
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
@@ -366,7 +368,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
             (self.state_dir / LOG_FILENAME).read_text(encoding="utf-8"),
         )
         self.assertTrue((self.state_dir / STATUS_HTML_FILENAME).is_file())
-        self.assertEqual(runner.commands()[1][0], OSASCRIPT)
+        self.assertEqual(runner.commands()[1][0], OPEN)
 
     def test_tick_while_signed_out_probes_and_stays_quiet_when_false(self) -> None:
         install_config(self.state_dir)
@@ -394,14 +396,14 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
             {
                 (FAKE_CLAUDE, "auth"): [(0, '{"loggedIn": true}\n', "")],
                 (FAKE_CLAUDE, "-p"): [(0, _OK_STREAM, "")],
-                (OSASCRIPT, "-e"): [(0, "", "")],
+                (OPEN, OPEN_BACKGROUND): [(0, "", "")],
             },
         )
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(
             [cmd[:2] for cmd in runner.commands()],
-            [[FAKE_CLAUDE, "auth"], [FAKE_CLAUDE, "-p"], [OSASCRIPT, "-e"]],
+            [[FAKE_CLAUDE, "auth"], [FAKE_CLAUDE, "-p"], [OPEN, OPEN_BACKGROUND]],
         )
         recovered = load_state(self.state_dir).targets["claude"]
         self.assertEqual(recovered.last_outcome, OUTCOME_OK)
@@ -434,7 +436,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
         recording = self.home / "ok.jsonl"
         recording.write_bytes(_OK_STREAM.encode("utf-8"))
         seams, runner, _out, _err = make_seams(
-            self.home, {(OSASCRIPT, "-e"): [(0, "", "")]}
+            self.home, {(OPEN, OPEN_BACKGROUND): [(0, "", "")]}
         )
         code = main(
             [
@@ -448,7 +450,7 @@ class SignedOutTickStatusAndHtmlTest(unittest.TestCase):
             seams=seams,
         )
         self.assertEqual(code, EXIT_OK)
-        self.assertEqual([cmd[0] for cmd in runner.commands()], [OSASCRIPT])
+        self.assertEqual([cmd[0] for cmd in runner.commands()], [OPEN])
         self.assertEqual(
             load_state(self.state_dir).targets["claude"].last_outcome, OUTCOME_OK
         )

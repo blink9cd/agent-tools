@@ -342,7 +342,7 @@ class StatusHtmlAndBinaryPathTest(unittest.TestCase):
         seams_nx, _rnx, _onx, err_nx = make_seams(
             self.home, {}, claude=str(self.claude), platform="darwin"
         )
-        with mock.patch("config_editor.os.access", return_value=False):
+        with mock.patch("install_checks.os.access", return_value=False):
             nx_code = main(
                 [
                     "--mode",

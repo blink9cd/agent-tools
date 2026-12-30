@@ -97,8 +97,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(
             job["ProgramArguments"],
             [
-                "/opt/fake/bin/python3",
-                "/opt/fake/usage_window_primer.py",
+                str(Path("/opt/fake/bin/python3")),
+                str(Path("/opt/fake/usage_window_primer.py")),
                 "--mode",
                 "tick",
                 "--state-dir",

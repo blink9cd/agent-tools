@@ -2,6 +2,30 @@
 
 Notable changes to this project, newest first.
 
+## 0.8.2 - 2026-12-29
+
+### Fixed
+
+- `usage_window_primer_menubar` and `menubar_kit`: `MenubarNotifier` now exposes
+  `reconfigure(permissionFile:noticeFile:)` and `AppState.replaceSettings` rebinds notification
+  paths and re-syncs permission whenever `state_dir` changes.
+- `usage_window_primer_menubar`: macOS `python3` discovery now enforces the Python 3.12+ floor,
+  searches `python.org` framework installs (newest first), validates manually chosen interpreters,
+  drops the dead `Contents/` script fallback, and uses atomic `renamex_np(RENAME_EXCL)` / `linkat`
+  retries when moving unreadable files aside. Pure Python discovery helpers live in `PrimerCore`.
+- `usage_window_primer`: `execute_install` now runs under `tick.lock`; `_resolve_target_binary`
+  preserves a valid saved `binary_path` before falling back to `PATH`; `read_ping_output_file`
+  reads through `read_bytes_nofollow` with a 16 MiB cap; `state_aside` retries `os.link`
+  atomically on `FileExistsError`; CLI binary validation is centralized in `cli_binary_problem`;
+  `_persist` isolates log/HTML failures so `state.json`, alerts, and Claude usage still run;
+  `launch_agent` matches `ReadRefused.REASON_TOO_LARGE` instead of a message substring;
+  `resolve_state_dir` normalizes trailing `.` and `..`; and `usage_window_primer.py` binds
+  `seams.out or sys.stdout` on unsafe-state-dir checks.
+- `usage_window_primer`: guarded POSIX-only permission and Homebrew symlink tests so the full
+  suite passes cleanly on Windows, and replaced a tautological assertion in `test_failure_alert.py`.
+- `usage_window_primer_menubar`: `uwp_status.check_settings` now requires an absolute
+  `usage_window_primer.py` path.
+
 ## 0.8.1 - 2026-12-26
 
 ### Fixed

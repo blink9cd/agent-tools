@@ -205,7 +205,7 @@ class LaunchdBackendTest(unittest.TestCase):
         )
         self._backend(runner).install(request)
         job = plistlib.loads(self.plist.read_bytes())
-        self.assertEqual(job["ProgramArguments"][0], "/opt/fake/python3")
+        self.assertEqual(job["ProgramArguments"][0], str(Path("/opt/fake/python3")))
         self.assertEqual(len(job["StartCalendarInterval"]), 4)
         self.assertEqual(
             runner.commands(),

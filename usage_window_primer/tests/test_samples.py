@@ -14,10 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _cli_fakes import PRIVATE_DIR_MODE as _PRIVATE_DIR_MODE  # noqa: E402 - import follows the sys.path bootstrap above
 from _cli_fakes import make_seams  # noqa: E402 - same bootstrap
+from _fakes import allow_notifications  # noqa: E402 - same bootstrap
 from usage_window_primer import EXIT_OK, main  # noqa: E402 - same bootstrap
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 
-_OSASCRIPT = desktop_notify.OSASCRIPT
+_OPEN = app_handoff.OPEN
+_OPEN_BG = app_handoff.OPEN_BACKGROUND
 
 _SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 # The estimate a tick records when it refuses a reported window end.
@@ -68,8 +70,9 @@ class SamplesTest(unittest.TestCase):
             state_dir = Path(tmp) / "state"
             shutil.copytree(_SAMPLES / "state_dir", state_dir)
             state_dir.chmod(_PRIVATE_DIR_MODE)
+            allow_notifications(state_dir)
             seams, runner, _out, _err = make_seams(
-                Path(tmp), {(_OSASCRIPT, "-e"): [(0, "", "")]}
+                Path(tmp), {(_OPEN, _OPEN_BG): [(0, "", "")]}
             )
             argv = [
                 "--mode",
@@ -86,7 +89,7 @@ class SamplesTest(unittest.TestCase):
         _moment, rest = line.split(" ", 1)
         expected = (_SAMPLES / "expected_log_error.txt").read_text(encoding="utf-8")
         self.assertEqual(rest, expected.strip())
-        self.assertEqual([cmd[0] for cmd in runner.commands()], [_OSASCRIPT])
+        self.assertEqual([cmd[0] for cmd in runner.commands()], [_OPEN])
 
 
 if __name__ == "__main__":

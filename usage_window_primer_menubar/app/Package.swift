@@ -26,6 +26,7 @@ let package = Package(
       dependencies: [
         "PrimerCore",
         "PrimerLive",
+        .product(name: "MenubarKitCore", package: "swift"),
         .product(name: "MenubarKitViews", package: "swift"),
       ]),
     .testTarget(

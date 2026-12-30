@@ -357,3 +357,25 @@ private let sampleEditorConfigJSON = """
     home: scratch.folder.path)
   #expect(found == absTool)
 }
+
+@MainActor
+@Test func startSyncsNotificationPermissionFileInStateDirAndHandlesAlertURL() async throws {
+  let scratch = try Scratch()
+  let harness = makeState(scratch, settings: .success(scratch.settings()))
+  let state = harness.state
+  state.start()
+  defer { state.stop() }
+  harness.runner.answer(ScriptedRunner.success())
+
+  let permissionPath = NotificationsPermissionFile.path(beside: scratch.statePath)
+  let written = await eventually {
+    FileManager.default.fileExists(atPath: permissionPath)
+  }
+  #expect(written)
+  let data = try Data(contentsOf: URL(fileURLWithPath: permissionPath))
+  #expect(data == NotificationsPermissionFile.encode(allowed: false))
+
+  // Calling handleAlertURL and syncNotificationPermission unbundled is a safe no-op.
+  state.handleAlertURL()
+  state.syncNotificationPermission()
+}

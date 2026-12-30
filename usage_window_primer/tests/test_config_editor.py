@@ -34,11 +34,26 @@ class SetConfigModeTest(unittest.TestCase):
         self.bin_dir.mkdir()
         self.claude = self.bin_dir / "claude"
         self.claude.write_bytes(b"#!/bin/sh\n")
+        self.claude.chmod(0o755)
         self.agy = self.bin_dir / "agy"
         self.agy.write_bytes(b"#!/bin/sh\n")
+        self.agy.chmod(0o755)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def _run_set_config(
+        self,
+        *extra: str,
+        claude: str | None = None,
+        agy: str | None = None,
+    ) -> tuple[int, str, str]:
+        seams, _runner, out, err = make_seams(self.home, {}, claude=claude, agy=agy)
+        code = main(
+            ["--mode", "set-config", "--state-dir", str(self.state_dir), *extra],
+            seams=seams,
+        )
+        return code, out.getvalue(), err.getvalue()
 
     def test_set_config_json_updates_global_and_targets_atomically(self) -> None:
         install_config(
@@ -269,98 +284,38 @@ class SetConfigModeTest(unittest.TestCase):
             claude_path=str(self.claude),
             agy_path=str(self.agy),
         )
-        seams, _r, _o, err = make_seams(
-            self.home, {}, claude=str(self.claude), agy=str(self.agy)
+        code, _o, err = self._run_set_config(
+            "--prompt",
+            "Ping all targets",
+            claude=str(self.claude),
+            agy=str(self.agy),
         )
-        self.assertEqual(
-            main(
-                [
-                    "--mode",
-                    "set-config",
-                    "--state-dir",
-                    str(self.state_dir),
-                    "--prompt",
-                    "Ping all targets",
-                ],
-                seams=seams,
-            ),
-            EXIT_OK,
-            err.getvalue(),
-        )
+        self.assertEqual(code, EXIT_OK, err)
         cfg = load_config(self.state_dir)
         assert cfg is not None
         self.assertEqual(cfg.targets["claude"].prompt, "Ping all targets")
         self.assertEqual(cfg.targets["agy_gemini"].prompt, "Ping all targets")
 
         # Turn off via flags and via JSON null start + disabled target
-        seams2, _r2, _o2, err2 = make_seams(
-            self.home, {}, claude=str(self.claude), agy=None
+        code2, _o2, err2 = self._run_set_config(
+            "--target", "agy_gemini", "--state", "off", claude=str(self.claude)
         )
-        self.assertEqual(
-            main(
-                [
-                    "--mode",
-                    "set-config",
-                    "--state-dir",
-                    str(self.state_dir),
-                    "--target",
-                    "agy_gemini",
-                    "--state",
-                    "off",
-                ],
-                seams=seams2,
-            ),
-            EXIT_OK,
-            err2.getvalue(),
+        self.assertEqual(code2, EXIT_OK, err2)
+        payload = json.dumps({"start": None, "targets": {"claude": {"enabled": False}}})
+        code3, _o3, err3 = self._run_set_config(
+            "--config-json", payload, claude=str(self.claude)
         )
-        seams3, _r3, _o3, err3 = make_seams(
-            self.home, {}, claude=str(self.claude), agy=None
-        )
-        payload = json.dumps(
-            {
-                "start": None,
-                "targets": {"claude": {"enabled": False}},
-            }
-        )
-        self.assertEqual(
-            main(
-                [
-                    "--mode",
-                    "set-config",
-                    "--state-dir",
-                    str(self.state_dir),
-                    "--config-json",
-                    payload,
-                ],
-                seams=seams3,
-            ),
-            EXIT_OK,
-            err3.getvalue(),
-        )
+        self.assertEqual(code3, EXIT_OK, err3)
         cfg3 = load_config(self.state_dir)
         assert cfg3 is not None
         self.assertIsNone(cfg3.start)
         self.assertFalse(cfg3.targets["claude"].enabled)
 
         # JSON updating only poll_minutes (no targets key)
-        seams4, _r4, _o4, err4 = make_seams(
-            self.home, {}, claude=str(self.claude), agy=None
+        code4, _o4, err4 = self._run_set_config(
+            "--config-json", '{"poll_minutes": 12}', claude=str(self.claude)
         )
-        self.assertEqual(
-            main(
-                [
-                    "--mode",
-                    "set-config",
-                    "--state-dir",
-                    str(self.state_dir),
-                    "--config-json",
-                    '{"poll_minutes": 12}',
-                ],
-                seams=seams4,
-            ),
-            EXIT_OK,
-            err4.getvalue(),
-        )
+        self.assertEqual(code4, EXIT_OK, err4)
         cfg4 = load_config(self.state_dir)
         assert cfg4 is not None
         self.assertEqual(cfg4.poll_minutes, 12)
@@ -447,6 +402,73 @@ class SetConfigModeTest(unittest.TestCase):
         cfg = load_config(self.state_dir)
         assert cfg is not None
         self.assertEqual(cfg.poll_minutes, 5)
+
+    def test_set_config_json_reuses_sibling_binary_regardless_of_key_order(
+        self,
+    ) -> None:
+        orders: list[tuple[str, dict[str, dict[str, object]]]] = [
+            (
+                "gemini-first",
+                {
+                    "agy_gemini": {"enabled": True, "binary_path": str(self.agy)},
+                    "agy_3p": {"enabled": True},
+                },
+            ),
+            (
+                "3p-first-sorted-keys",
+                {
+                    "agy_3p": {"enabled": True},
+                    "agy_gemini": {"enabled": True, "binary_path": str(self.agy)},
+                },
+            ),
+        ]
+        for label, targets_map in orders:
+            with self.subTest(order=label):
+                install_config(
+                    self.state_dir, enabled=("claude",), claude_path=str(self.claude)
+                )
+                # agy is absent from PATH; agy_3p must reuse agy_gemini's binary_path.
+                seams, _runner, _out, err = make_seams(
+                    self.home, {}, claude=str(self.claude), agy=None
+                )
+                code = main(
+                    [
+                        "--mode",
+                        "set-config",
+                        "--state-dir",
+                        str(self.state_dir),
+                        "--config-json",
+                        json.dumps({"targets": targets_map}),
+                    ],
+                    seams=seams,
+                )
+                self.assertEqual(code, EXIT_OK, err.getvalue())
+                cfg = load_config(self.state_dir)
+                assert cfg is not None
+                self.assertEqual(cfg.targets["agy_gemini"].binary_path, str(self.agy))
+                self.assertEqual(cfg.targets["agy_3p"].binary_path, str(self.agy))
+                self.assertTrue(cfg.targets["agy_3p"].enabled)
+
+    def test_set_config_json_null_binary_path_clears_saved_override_on_enabled_target(
+        self,
+    ) -> None:
+        custom_dir = self.home / "custom_bin"
+        custom_dir.mkdir()
+        custom_claude = custom_dir / "claude"
+        custom_claude.write_bytes(b"#!/bin/sh\n")
+        custom_claude.chmod(0o755)
+        install_config(
+            self.state_dir, enabled=("claude",), claude_path=str(custom_claude)
+        )
+        code, _out, err = self._run_set_config(
+            "--config-json",
+            json.dumps({"targets": {"claude": {"binary_path": None}}}),
+            claude=str(self.claude),
+        )
+        self.assertEqual(code, EXIT_OK, err)
+        cfg = load_config(self.state_dir)
+        assert cfg is not None
+        self.assertEqual(cfg.targets["claude"].binary_path, str(self.claude))
 
 
 if __name__ == "__main__":

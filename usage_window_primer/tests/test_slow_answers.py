@@ -25,13 +25,14 @@ from _fakes import (  # noqa: E402 - same bootstrap
     RunResult,
     ScriptedRunner,
     agy_usage_json,
+    allow_notifications,
     stream,
 )
 from _usage_fakes import WEEKLY_LIMIT, make_usage  # noqa: E402 - same bootstrap
 from agy_output import parse_agy_ping_output, parse_agy_usage_json  # noqa: E402 - same bootstrap
 from claude_usage import read_claude_usage  # noqa: E402 - same bootstrap
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_FAILED,
     OUTCOME_OK,
@@ -67,7 +68,7 @@ _HOUR = timedelta(hours=1)
 _LATER = FIXED_NOW + 5 * _MINUTE
 _TIMED_OUT: RunResult = (124, "", "timed out after 120s")
 _SHOWN: RunResult = (0, "", "")
-_NOTIFY = (desktop_notify.OSASCRIPT, "-e")
+_NOTIFY = (app_handoff.OPEN, app_handoff.OPEN_BACKGROUND)
 _PING = (FAKE_CLAUDE, "-p")
 _AUTH = (FAKE_CLAUDE, "auth")
 _AGY_READ = (FAKE_AGY, "usage")
@@ -283,10 +284,11 @@ class SlowTickTest(unittest.TestCase):
 
     def test_the_twelfth_timeout_notifies_and_fails_the_tick(self) -> None:
         install_config(self.state_dir)
+        allow_notifications(self.state_dir)
         save_state(self.state_dir, make_state(claude=self._slow(11)))
         code, commands = self._tick({_PING: [_TIMED_OUT], _NOTIFY: [_SHOWN]})
         self.assertEqual(code, EXIT_FAILED)
-        self.assertEqual(commands, [FAKE_CLAUDE, desktop_notify.OSASCRIPT])
+        self.assertEqual(commands, [FAKE_CLAUDE, app_handoff.OPEN])
 
     def test_a_timed_out_agy_read_counts_for_the_ping_and_the_usage(self) -> None:
         install_config(
@@ -336,6 +338,7 @@ class SlowTickTest(unittest.TestCase):
 
     def test_a_quiet_tick_that_ends_a_long_run_reports_the_recovery(self) -> None:
         install_config(self.state_dir, enabled=("agy_gemini",))
+        allow_notifications(self.state_dir)
         before = replace(
             self._slow(12),
             window_ends_at=FIXED_NOW + _HOUR,
@@ -343,9 +346,7 @@ class SlowTickTest(unittest.TestCase):
         )
         save_state(self.state_dir, make_state(agy_gemini=before))
         answers = {_AGY_READ: [_UNOPENED_GEMINI], _NOTIFY: [_SHOWN]}
-        self.assertEqual(
-            self._tick(answers), (EXIT_OK, [FAKE_AGY, desktop_notify.OSASCRIPT])
-        )
+        self.assertEqual(self._tick(answers), (EXIT_OK, [FAKE_AGY, app_handoff.OPEN]))
 
     def test_a_quiet_claude_tick_asks_nothing_so_it_cannot_end_a_sign_out(self) -> None:
         install_config(self.state_dir)

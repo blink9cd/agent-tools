@@ -243,7 +243,10 @@ class RunProcessTest(unittest.TestCase):
             missing = str(Path(tmp) / "no-such-claude")
             code, out, err = run_process([missing], 30.0, None, None)
         self.assertEqual((code, out), (NOT_RUNNABLE_EXIT_CODE, ""))
-        self.assertIn("no-such-claude", err)
+        if sys.platform == "win32":
+            self.assertIn("cannot find", err.lower())
+        else:
+            self.assertIn("no-such-claude", err)
 
     def test_the_child_never_inherits_a_blocking_stdin(self) -> None:
         # A ping started from a pipe (a hook, a wrapper) must not wait on that pipe: point

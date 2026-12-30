@@ -207,6 +207,12 @@ extension AppState {
       doctorActionError = "Selected python3 is not an executable regular file."
       return nil
     }
+    guard let version = LocalRecovery.probePythonVersion(picked),
+      PythonDiscovery.isSupported(version)
+    else {
+      doctorActionError = "Selected python3 must be Python 3.12 or newer."
+      return nil
+    }
     return picked
   }
 

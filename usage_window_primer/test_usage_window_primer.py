@@ -99,6 +99,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_tray_view.py": 8,
     "test_signed_out_pause.py": 16,
     "test_usage_window_primer_env_declared.py": 3,
+    "test_review_regressions.py": 7,
     "test_bootstrap_bound.py": 1,
     "test_wave2_regressions.py": 13,
     "test_wave2_streams_and_tick.py": 5,

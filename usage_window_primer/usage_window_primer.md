@@ -103,7 +103,8 @@ python usage_window_primer/usage_window_primer.py --mode install --start 2026-09
 `--last-run` must not lie in the future (exit 2): a ping cannot have happened yet, and
 its window would hold every tick back until five hours after that moment.
 
-Install records `config.json` (and `state.json`, when `--last-run` is given) before it
+Install runs under the tick lock: if another tick is running, it does nothing and exits 3.
+Otherwise it records `config.json` (and `state.json`, when `--last-run` is given) before it
 loads the agent, because `RunAtLoad` fires a tick the moment the agent loads and that tick
 reads those files. So a refused install (exit 1) leaves behind the new `config.json`, the
 new plist when the failure occurs during load or read-back (which launchd loads at the
@@ -137,7 +138,8 @@ warns or fails, and `2` on invalid arguments.
 (`--poll-minutes`, `--start` with `clear` to remove it, `--prompt`, or `--target` with
 `--state`, `--show-usage`, `--model`, `--prompt`, or `--weekly-floor`), or pass `--config-json` with a single
 JSON object for multi-field edits from the in-app Settings editor, where a target's fields
-are `enabled` (send pings), `show_usage`, `model`, `prompt`, and `weekly_floor`. Changing `--poll-minutes`
+are `enabled` (send pings), `show_usage`, `model`, `prompt`, `weekly_floor`, and `binary_path`
+(a string override, or `null` to clear it and auto-detect on `PATH`). Changing `--poll-minutes`
 updates `config.json` immediately; run `--mode apply-schedule` (or re-run `--mode install`)
 to apply the new interval to the OS scheduler.
 
@@ -158,8 +160,8 @@ and records its path.
 written path. Pass `--agent-enabled on|off` to override whether the scheduler agent is
 shown as on or off. `--mode install`, `--mode apply-schedule`, `--mode set-target`,
 `--mode set-config`, and `--mode tick` (when state changes) also regenerate `status.html`. It
-exits `0` on success (including when `config.json` is absent) and `2` when `config.json` or
-`state.json` is unreadable or corrupt.
+exits `0` on success (including when `config.json` is absent), `1` when `status.html` cannot
+be written, and `2` when `config.json` or `state.json` is unreadable or corrupt.
 
 `--mode status` prints the global settings (`state dir`, `start`, `poll interval`, and
 scheduler state) followed by one section per target, headed by its name (*Seeing usage*
@@ -272,10 +274,13 @@ once per tick. The first ping to get through after that shows a second one,
 `<Target> usage window primer recovered`, naming how many tries it ended. When an open window
 ends the streak instead (below), the notification says that, and claims no ping.
 
-Notifications are sent through `desktop_notify`: on macOS via `osascript` (System
-Settings > Notifications lists them under **Script Editor**: allow them there, and choose
-their style), and on Windows via Windows PowerShell 5.1 toast notifications (listed under
-**Windows PowerShell**). If the notifier cannot run or reports an error, the tick writes a
+Notifications are sent through `desktop_notify.notify_app`: on macOS by handing off to
+`Usage Window Primer.app` via `alert-notice.json` and `usage-window-primer://alert` when
+`app-notifications.json` in the state directory allows it (System Settings > Notifications
+lists them under **Usage Window Primer**: allow them there, and choose their style; when
+disallowed or absent, alerts stay silent with no AppleScript fallback), and on Windows via
+Windows PowerShell 5.1 toast notifications (listed under **Windows PowerShell**). If the
+notifier cannot run or reports an error, the tick writes a
 `WARNING: could not show the alert notification: …` line to `launchd.err.log` (or
 `task.err.log` on Windows) in the state directory; its exit code, `state.json`, and its
 `usage_window_primer.log` line are the same as if the notification had shown.
@@ -639,11 +644,14 @@ A failed ping's detail is built from the evidence the ping left:
   *When it is only slow*), one skipped over a recorded good answer, and `--mode status` when
   neither failing nor paused, whatever the agent's state.
 - `1`: a ping failed, or has been slow for an hour or 12 times in a row, or a tick was skipped
-  while the recorded state says so, an `auth status` probe errored while paused, `--mode status` found
+  while the recorded state says so, an `auth status` probe errored while paused, a tick could
+  not persist `state.json`, `usage_window_primer.log`, or `status.html`, `--mode status` found
   a failure streak or signed-out pause (see *When it keeps failing* and *When the Claude
-  CLI is signed out*), or, for `--mode install`, `--mode apply-schedule`, or
-  `--mode uninstall`, the scheduler did
-  not confirm the job, or `--mode set-state-aside` or `--mode reset-config` could not move or write the file (on Windows, also an install with no `pythonw.exe` beside the
+  CLI is signed out*), `--mode doctor` reported a warning or failure, `--mode render-status`,
+  `--mode install`, `--mode apply-schedule`, `--mode set-target`, or `--mode set-config` could
+  not write `status.html`, for `--mode install`, `--mode apply-schedule`, or `--mode uninstall`,
+  the scheduler did not confirm the job, or `--mode set-state-aside` or `--mode reset-config`
+  could not move or write the file (on Windows, also an install with no `pythonw.exe` beside the
   interpreter).
 - `2`: bad arguments (including an unreadable `--ping-output-file` or one given
   without `--state-dir`, a `--state-dir` holding a control character, a
@@ -659,7 +667,7 @@ A failed ping's detail is built from the evidence the ping left:
   the file untouched), or, for `--mode install` or `--mode apply-schedule`, a Toolkit
   Launcher present but not
   healthy (see *The tick agent through Toolkit Launcher*).
-- `3`: a tick given `--report-skip`, `--mode set-target`, `--mode set-config`, `--mode apply-schedule`, `--mode set-state-aside`, or `--mode reset-config` did nothing because another
+- `3`: a tick given `--report-skip`, `--mode install`, `--mode set-target`, `--mode set-config`, `--mode apply-schedule`, `--mode set-state-aside`, or `--mode reset-config` did nothing because another
   tick is running (see *One tick at a time*).
 
 ## Running the tests
@@ -669,17 +677,14 @@ python usage_window_primer/test_usage_window_primer.py
 ```
 
 No test contacts the network or `claude`, and the only one that reaches launchd is the
-launchctl contract test, which prints a label no install ever creates. The tests that
-run `osascript` by default give it a script that returns its arguments instead of
-showing them, so nothing appears on screen. The tool runs `launchctl`, `id`, and
-`osascript` by their absolute paths (`/bin/launchctl`, `/usr/bin/id`,
-`/usr/bin/osascript`), and so do these tests, so a stand-in first on PATH cannot answer
-them. `USAGE_WINDOW_PRIMER_OFFLINE=1` skips them and the launchctl contract test, for a run that
-must not reach the real binaries. Every other test runs them only through a scripted
-stand-in. The live tests are opt-in: the ping, because it
-spends usage, the notification, because someone must watch the screen to confirm it
-appeared, and, on Windows only, the Task Scheduler round trip, because it writes to the
-real scheduler (its PowerShell commands are under *On Windows*):
+launchctl contract test, which prints a label no install ever creates. The tool runs
+`launchctl`, `id`, and `open` by their absolute paths (`/bin/launchctl`, `/usr/bin/id`,
+`/usr/bin/open`), so a stand-in first on PATH cannot answer them.
+`USAGE_WINDOW_PRIMER_OFFLINE=1` skips the launchctl contract test, for a run that must not
+reach the real binary. Every other test runs them only through a scripted stand-in. The live
+tests are opt-in: the ping, because it spends usage, the notification, because someone must
+watch the screen to confirm it appeared, and, on Windows only, the Task Scheduler round trip,
+because it writes to the real scheduler (its PowerShell commands are under *On Windows*):
 
 ```bash
 USAGE_WINDOW_PRIMER_LIVE_PING=1 python usage_window_primer/tests/test_live_ping.py -v

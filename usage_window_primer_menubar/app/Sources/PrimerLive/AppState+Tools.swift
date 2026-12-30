@@ -120,4 +120,14 @@ extension AppState {
       }
     }
   }
+
+  /// Reveal the state directory in Finder.
+  func openStateFolder() {
+    seams.revealPath(stateDir)
+  }
+
+  /// Open the primer log file via `MenuActions.open` (`PageOpenRoute.external`).
+  func openLog() {
+    seams.openPath(logFilePath)
+  }
 }

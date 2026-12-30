@@ -58,8 +58,10 @@ INTERPRETER: Final = sys.executable
 EPILOG: Final = (
     "Prerequisites: Python >=3.12 (see pyproject.toml) and macOS 14 or later. "
     "build and install need the Swift toolchain; build --sign (the default) and install "
-    "also need codesign and a signing identity in ~/.config/swift_gate/signing.toml, "
-    "outside every checkout. build and install copy the pre-rendered icon/AppIcon.icns "
+    "also need codesign (a signing identity in ~/.config/swift_gate/signing.toml, "
+    "outside every checkout, is recommended and falls back to ad-hoc signing when "
+    "absent, except with --signing-config, --secure-timestamp, or --notarize-profile). "
+    "build and install copy the pre-rendered icon/AppIcon.icns "
     "by default; Inkscape (or INKSCAPE naming it), sips, and iconutil are only needed "
     "when icon/AppIcon.icns is absent or being regenerated. icon-write and icon-check "
     "need none of these. "

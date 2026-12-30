@@ -63,7 +63,9 @@ def _plant_library(folder: Path, library: Path) -> Path:
     decoy that cannot import leaves no mark, which would pass this test for the wrong reason.
     """
     folder.mkdir(parents=True)
-    shutil.copy2(library, folder / library.name)
+    for sibling in library.parent.glob("*.py"):
+        if not sibling.name.startswith("test_"):
+            shutil.copy2(sibling, folder / sibling.name)
     private = library.parent / "src"
     if private.is_dir():
         shutil.copytree(

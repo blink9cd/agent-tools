@@ -47,7 +47,7 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `build_task_xml(schedule, python, script, start_date, *, task_name=TASK_NAME, description=..., args=("--mode", "run"), working_directory=None, execution_limit="PT4H", logon_type="S4U")` | Schema-valid least-privilege weekly or daily Task Scheduler XML; one call to `render_task_xml`. |
 | `render_task_xml(*, task_name, description, triggers, logon_type, command, arguments, working_directory, execution_limit, priority=7, restart_on_failure=None)` | Any least-privilege Task Scheduler task, from a trigger list. |
 | `RestartPolicy(interval_minutes, count)` | The policy `render_task_xml` renders as `RestartOnFailure`, which retries a program that could not start. |
-| `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` | The trigger types `render_task_xml` renders, and their union. |
+| `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` · `trigger_for_schedule(schedule, start_date)` | The trigger types `render_task_xml` renders, their union, and the schedule-to-trigger mapper. |
 | `LOGON_TYPES` | The logon types `render_task_xml` accepts; the constant in `src/sched_task_xml.py` is the list. |
 | `build_systemd_units(schedule, python, script, path_value, *, unit_basename=SYSTEMD_UNIT_BASENAME, description=..., args=("--mode", "run"), working_directory=None, time_limit_seconds=RUN_TIME_LIMIT_SECONDS, environment=<none>)` | The `.service` then `.timer` text. |
 | `build_launchd_plist(schedule, python, script, state_dir, path_value, *, label=LAUNCHD_LABEL, args=("--mode", "run"), run_at_load=False, every_hour=False, working_directory=None, log_paths=None, environment=<none>, apps=<none>)` | The LaunchAgent plist, as bytes. |
@@ -55,10 +55,10 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `build_parser()` · `main(argv=None)` | The command line's parser, and its entry point returning the exit code. |
 | `systemd_unit_dir(home, environ=None)` | Where a systemd user unit lives, honoring `XDG_CONFIG_HOME`. |
 | `launchd_plist_path(home, label=LAUNCHD_LABEL)` | Where the user LaunchAgent plist lives. |
-| `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the empty default. |
-| `DailySchedule` · `HourlySchedule` · `IntervalSchedule` · `MultiDaySchedule` · `parse_daily_time(time_hhmm)` | Daily, hourly, interval (1..1440 min), and multi-day schedules, plus the `--time` parser (`None` when malformed). |
+| `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` · `NO_ENVIRONMENT` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the read-only empty defaults. |
+| `DailySchedule` · `HourlySchedule` · `IntervalSchedule` · `MultiDaySchedule` · `Schedule` · `parse_daily_time(time_hhmm)` · `launchd_interval(schedule, every_hour)` | Daily, hourly, interval (1..1440 min), and multi-day schedules, their union, the `--time` parser (`None` when malformed), and the launchd calendar-interval helper. |
 | `logs_dir(state_dir)` | Where sweep logs live. One definition, because the launchd registrar must create it long before the sweep writes into it. |
-| `select_backend(platform, has_systemd=...)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation`, and `BACKEND_*`, in `src/sched_hosts.py`. |
+| `select_backend(platform, *, has_systemd)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation`, and `BACKEND_*`, in `src/sched_hosts.py`. |
 | `requires_elevation(backend)` | True only for Task Scheduler; both POSIX backends are user-scoped. |
 | `TASK_NAME` · `SYSTEMD_UNIT_BASENAME` · `LAUNCHD_LABEL` | The keys each scheduler looks a job up by: literal names only because the schedulers require them. |
 | `BACKEND_*` | Stable backend identifier strings (printed to operators, asserted in tests). |
@@ -252,12 +252,14 @@ A path is data, and a scheduler must read it back as exactly that path. So:
 - `build_systemd_units`, `build_cron_line`, and `build_task_xml` raise `ValueError` for a
   value holding a newline, a carriage return, or a NUL. No escape keeps one inside a unit-file value or a
   crontab line, and a value carrying one could start a key, or a job, of its own.
-- `build_task_xml` also raises `ValueError`, naming the keyword, for any value holding a
-  C0 control character other than tab, or DEL. XML 1.0 cannot carry the C0 controls at
-  all, so the file would not parse, and DEL means nothing in any task field. Tab stays: XML
-  holds it and the Windows command line reads it as an ordinary character inside quotes.
-  Its `task_name` must be a task path: a leading `\`, then `\`-separated segments, each in
-  the set a unit name is held to, so a `..` segment, an empty one, or markup is refused.
+- All four builders raise `ValueError`, naming the keyword, for any value holding a
+  forbidden control character: C0 controls other than tab, DEL (`0x7f`), C1 controls
+  (`0x80`..`0x9f`), Unicode bidi controls, lone surrogates, or XML 1.0 noncharacters
+  (`U+FFFE`, `U+FFFF`). Tab stays: XML holds it and the Windows command line reads it as
+  an ordinary character inside quotes. `build_task_xml`'s `task_name` must be a task path:
+  a leading `\`, then `\`-separated segments, each in the set a unit name is held to
+  (1..128 chars, no trailing `.`, not a reserved Windows device name), so a `..` segment,
+  an empty one, or markup is refused.
 - **systemd:** each `ExecStart=` word is double-quoted, with `\` and `"` backslash-escaped,
   `%` doubled (a specifier), and `$` doubled (a variable). The `Environment=` value is
   quoted the same way except for `$`, which has no meaning there. `WorkingDirectory=` takes

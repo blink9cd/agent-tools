@@ -37,6 +37,8 @@ public struct Settings: Codable, Equatable, Sendable {
   public static let defaultPrimerLabel = "local.usage-window-primer"
   /// The launchd label of the menu-bar app's own agent.
   public static let loginLabel = "local.usage-window-primer.menubar"
+  /// The custom URL scheme registered for alert notification hand-off.
+  public static let alertScheme = "usage-window-primer"
   /// The default settings path relative to the user's home directory.
   public static let settingsRelativePath =
     "Library/Application Support/usage-window-primer-menubar/settings.json"

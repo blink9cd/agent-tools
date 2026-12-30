@@ -27,11 +27,13 @@ from _fakes import (  # noqa: E402 - same bootstrap
     SUCCESS_RESULT,
     RunResult,
     agy_usage_json,
+    allow_notifications,
     rate_limit_line,
+    read_alert_notice,
     stream,
 )
 import failure_alert as _failure_alert  # noqa: E402, F401 - puts desktop_notify on sys.path
-import desktop_notify  # noqa: E402 - failure_alert's bootstrap put it on sys.path
+import app_handoff  # noqa: E402 - failure_alert's bootstrap put it on sys.path
 from ping_output import (  # noqa: E402 - same bootstrap
     OUTCOME_OK,
     OUTCOME_SIGNED_OUT,
@@ -54,7 +56,7 @@ _PING = (FAKE_CLAUDE, "-p")
 _AUTH = (FAKE_CLAUDE, "auth")
 _AGY_READ = (FAKE_AGY, "usage")
 _AGY_PING = (FAKE_AGY, "--print")
-_NOTIFY = (desktop_notify.OSASCRIPT, "-e")
+_NOTIFY = (app_handoff.OPEN, app_handoff.OPEN_BACKGROUND)
 _TIMED_OUT: RunResult = (124, "", "timed out after 120s")
 _SHOWN: RunResult = (0, "", "")
 _SIGNED_IN: RunResult = (0, '{"loggedIn": true}', "")
@@ -106,15 +108,15 @@ class _TickCase(unittest.TestCase):
         now: datetime = FIXED_NOW,
     ) -> tuple[int, list[str]]:
         """Run one tick; its exit code and the messages it notified with."""
+        allow_notifications(self.state_dir)
         seams, runner, _out, _err = make_seams(
             self.home, {**answers, _NOTIFY: [_SHOWN]}, now=now
         )
         code = main(["--mode", "tick", "--state-dir", str(self.state_dir)], seams=seams)
-        return code, [
-            argv[-1]
-            for argv in runner.commands()
-            if argv[0] == desktop_notify.OSASCRIPT
-        ]
+        count = sum(1 for argv in runner.commands() if argv[0] == app_handoff.OPEN)
+        return code, (
+            [read_alert_notice(self.state_dir)["message"]] * count if count else []
+        )
 
     def _target(self, target_id: str) -> TargetState:
         """*target_id*'s recorded state."""

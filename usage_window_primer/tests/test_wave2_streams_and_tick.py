@@ -431,6 +431,43 @@ class Agt09ConfirmedSnapshotUsageTest(unittest.TestCase):
             )
             self.assertAlmostEqual(gemini_5h.remaining, 0.80)
 
+    def test_unchanged_tick_reports_tray_json_oserror_instead_of_crashing(self) -> None:
+        import tray_view
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            state_dir = home / "state"
+            install_config(state_dir, enabled=("claude",))
+            state_store.save_state(
+                state_dir,
+                state_store.PrimerState(
+                    targets={
+                        **state_store.EMPTY_STATE.targets,
+                        "claude": state_store.TargetState(
+                            FIXED_NOW + timedelta(hours=4),
+                            "server",
+                            FIXED_NOW,
+                            FIXED_NOW,
+                            "ok",
+                            0,
+                            None,
+                        ),
+                    }
+                ),
+            )
+            seams, _runner, _out, err = make_seams(home, {})
+            with mock.patch.object(
+                tray_view,
+                "write_tray_json",
+                side_effect=OSError(28, "disk full"),
+            ):
+                code = uwp.main(
+                    ["--mode", "tick", "--state-dir", str(state_dir)], seams=seams
+                )
+            self.assertEqual(code, uwp.EXIT_FAILED)
+            self.assertIn("could not write tray status", err.getvalue())
+            self.assertIn("disk full", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,12 +8,16 @@ process; `real_run` is the one real seam and is excluded from coverage.
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
+import json
 import subprocess
 import sys
 import unicodedata
 import unittest
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -282,6 +286,43 @@ class Win32Tests(unittest.TestCase):
                 path = desktop_notify.powershell_path({"SYSTEMROOT": root})
                 self.assertTrue(path.startswith("C:\\Windows\\System32\\"))
 
+    def test_hidden_or_surrogate_systemroot_falls_back_and_prints_strict_utf8(
+        self,
+    ) -> None:
+        for root in ("C:\\\udc80", "C:\\Windows\u202e"):
+            with self.subTest(root=root):
+                self.assertEqual(
+                    str(desktop_notify.system_root({"SYSTEMROOT": root})),
+                    desktop_notify.SYSTEM_ROOT_FALLBACK,
+                )
+                buf = io.BytesIO()
+                strict_out = io.TextIOWrapper(buf, encoding="utf-8", errors="strict")
+                with contextlib.redirect_stdout(strict_out):
+                    code = desktop_notify.main(
+                        [
+                            "--title",
+                            "T",
+                            "--body",
+                            "B",
+                            "--platform",
+                            "win32",
+                            "--print-argv",
+                        ],
+                        environ={"SYSTEMROOT": root},
+                    )
+                strict_out.flush()
+                self.assertEqual(code, 0)
+                payload = json.loads(buf.getvalue().decode("utf-8"))
+                self.assertTrue(
+                    payload["argv"][0].startswith(
+                        f"{desktop_notify.SYSTEM_ROOT_FALLBACK}\\System32\\"
+                    )
+                )
+                self.assertEqual(
+                    payload["env"][desktop_notify.SYSTEM_ROOT_VARIABLE],
+                    desktop_notify.SYSTEM_ROOT_FALLBACK,
+                )
+
     def test_child_env_gets_the_fallback_root_when_the_caller_has_none(self) -> None:
         _argv, env = self.build(environ={"TEMP": "C:\\Temp"})
         self.assertEqual(env["SYSTEMROOT"], "C:\\Windows")
@@ -410,6 +451,19 @@ class NotifyTests(unittest.TestCase):
         run = FakeRun(error=OSError("no such file"))
         result = desktop_notify.notify("t", "b", platform="win32", run=run, environ={})
         self.assertIs(result, NotifyResult.FAILED)
+
+    def test_help_escapes_lone_surrogate_prog_on_strict_utf8_stdout(self) -> None:
+        buf = io.BytesIO()
+        strict_out = io.TextIOWrapper(buf, encoding="utf-8", errors="strict")
+        with (
+            mock.patch.object(sys, "argv", ["/opt/bin/bad\udc80.py"]),
+            contextlib.redirect_stdout(strict_out),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            desktop_notify.build_parser().parse_args(["--help"])
+        strict_out.flush()
+        self.assertEqual(caught.exception.code, 0)
+        self.assertIn("bad\\udc80.py", buf.getvalue().decode("utf-8"))
 
 
 def load_tests(

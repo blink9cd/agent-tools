@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -136,6 +137,46 @@ def batch_shim_problem(
     )
 
 
+def _cli_binary_problem_with_cause(
+    path: str,
+    *,
+    executable: str,
+    platform: str,
+    check_execute: bool = True,
+) -> tuple[str, OSError | None] | None:
+    """Return ``(reason, cause)`` when *path* is not a usable CLI executable, else None."""
+    if not Path(path).is_absolute():
+        return f"{path} must be an absolute path", None
+    try:
+        info = Path(path).stat()
+    except OSError as exc:
+        return f"cannot be read: {exc}", exc
+    if not stat.S_ISREG(info.st_mode):
+        return f"{path} is not a regular file", None
+    problem = store_alias_problem(
+        path, info.st_size, executable=executable
+    ) or batch_shim_problem(path, platform, executable=executable)
+    if problem is not None:
+        return problem, None
+    if check_execute and platform != "win32" and not os.access(path, os.X_OK):
+        return f"{path} is not executable", None
+    return None
+
+
+def cli_binary_problem(
+    path: str,
+    *,
+    executable: str,
+    platform: str,
+    check_execute: bool = True,
+) -> str | None:
+    """Return why *path* is not a usable CLI executable, or None when valid."""
+    found = _cli_binary_problem_with_cause(
+        path, executable=executable, platform=platform, check_execute=check_execute
+    )
+    return found[0] if found is not None else None
+
+
 def locate_cli(
     name: str,
     env: Mapping[str, str] | None = None,
@@ -159,16 +200,12 @@ def locate_cli(
     # is typically a symlink into a versioned directory that auto-update replaces, so a
     # resolved target would stop existing after the next update.
     path = os.path.abspath(found)
-    try:
-        size = Path(path).stat().st_size
-    except OSError as exc:
-        # The OSError text already ends with the path, so it is not repeated here.
-        raise ValueError(f"the {name} CLI cannot be read: {exc}") from exc
-    problem = store_alias_problem(path, size, executable=name) or batch_shim_problem(
-        path, platform, executable=name
+    issue = _cli_binary_problem_with_cause(
+        path, executable=name, platform=platform, check_execute=False
     )
-    if problem is not None:
-        raise ValueError(problem)
+    if issue is not None:
+        problem, cause = issue
+        raise ValueError(f"the {name} CLI: {problem}") from cause
     return Path(path)
 
 

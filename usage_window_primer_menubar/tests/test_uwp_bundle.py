@@ -31,7 +31,16 @@ class BundleTest(unittest.TestCase):
         self.assertTrue(uwp_bundle.OPTIONS.hardened_runtime)
         self.assertTrue(callable(uwp_bundle.OPTIONS.resources))
         self.assertEqual(
-            dict(uwp_bundle.OPTIONS.plist_extra), {"CFBundleIconFile": "AppIcon"}
+            dict(uwp_bundle.OPTIONS.plist_extra),
+            {
+                "CFBundleIconFile": "AppIcon",
+                "CFBundleURLTypes": [
+                    {
+                        "CFBundleURLName": "local.usage-window-primer.menubar",
+                        "CFBundleURLSchemes": ["usage-window-primer"],
+                    }
+                ],
+            },
         )
 
     def test_the_drawings_are_the_committed_ones(self) -> None:
@@ -46,6 +55,15 @@ class BundleTest(unittest.TestCase):
         info = plistlib.loads(mk_bundle.info_plist(self.kit.layout, uwp_bundle.OPTIONS))
         self.assertTrue(info["LSUIElement"])
         self.assertEqual(info["CFBundleIconFile"], "AppIcon")
+        self.assertEqual(
+            info["CFBundleURLTypes"],
+            [
+                {
+                    "CFBundleURLName": "local.usage-window-primer.menubar",
+                    "CFBundleURLSchemes": ["usage-window-primer"],
+                }
+            ],
+        )
 
     def test_run_build_passes_the_options(self) -> None:
         package = uwp_bundle.package_dir(self.kit.host)
@@ -60,6 +78,25 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(
             uwp_bundle.package_dir(self.kit.host),
             self.kit.host.script.parent / "app",
+        )
+
+    def test_bundle_options_returns_portable_and_timestamped_configs(self) -> None:
+        self.assertIs(uwp_bundle.bundle_options(), uwp_bundle.OPTIONS)
+        stamped = uwp_bundle.bundle_options(secure_timestamp=True)
+        self.assertTrue(stamped.secure_timestamp)
+        self.assertIsNone(stamped.homebrew_runtime)
+        portable = uwp_bundle.bundle_options(
+            portable_formula="agent-tools", secure_timestamp=True
+        )
+        self.assertTrue(portable.secure_timestamp)
+        self.assertEqual(
+            portable.homebrew_runtime,
+            {
+                "formula": "agent-tools",
+                "python_rel": uwp_bundle.PORTABLE_PYTHON_REL,
+                "script_rel": uwp_bundle.PORTABLE_SCRIPT_REL,
+                "scripts": {"primer": uwp_bundle.PORTABLE_PRIMER_SCRIPT_REL},
+            },
         )
 
     @unittest.skipIf(

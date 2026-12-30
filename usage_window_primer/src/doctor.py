@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from check_gap import count_after_gap
-from install_checks import batch_shim_problem, store_alias_problem
+from install_checks import cli_binary_problem
 from ping_output import OUTCOME_SIGNED_OUT
 from scheduler import SchedulerBackend
 from slow_rule import is_slow_overdue, is_streak
@@ -271,45 +271,19 @@ def _check_target_binary(
             f"Install {exe}, then open Primer Settings to auto-detect or choose it.",
             ACTION_OPEN_SETTINGS_EDITOR,
         )
-    try:
-        info = Path(binary_path).stat()
-    except OSError as exc:
-        return DoctorCheck(
-            check_id,
-            label,
-            STATUS_FAIL,
-            f"binary missing or unreadable: {exc}",
-            f"Install {exe}, then open Primer Settings to auto-detect or choose it.",
-            ACTION_OPEN_SETTINGS_EDITOR,
-        )
-    if not stat.S_ISREG(info.st_mode):
-        return DoctorCheck(
-            check_id,
-            label,
-            STATUS_FAIL,
-            f"{binary_path} is not a regular file",
-            f"Open Primer Settings and point {display} to a valid {exe} executable.",
-            ACTION_OPEN_SETTINGS_EDITOR,
-        )
-    problem = store_alias_problem(
-        binary_path, info.st_size, executable=exe
-    ) or batch_shim_problem(binary_path, platform, executable=exe)
+    problem = cli_binary_problem(
+        binary_path,
+        executable=exe,
+        platform=platform,
+        check_execute=posix,
+    )
     if problem is not None:
         return DoctorCheck(
             check_id,
             label,
             STATUS_FAIL,
             problem,
-            f"Open Primer Settings and choose the real {exe} executable.",
-            ACTION_OPEN_SETTINGS_EDITOR,
-        )
-    if posix and not os.access(binary_path, os.X_OK):
-        return DoctorCheck(
-            check_id,
-            label,
-            STATUS_FAIL,
-            f"{binary_path} is not executable",
-            f"Grant execute permission on {binary_path}, or choose a valid {exe} in Primer Settings.",
+            f"Open Primer Settings and choose a valid {exe} executable.",
             ACTION_OPEN_SETTINGS_EDITOR,
         )
     return DoctorCheck(check_id, label, STATUS_OK, binary_path)

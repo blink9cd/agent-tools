@@ -140,9 +140,13 @@ def execute_render_status(
         if agent_enabled is not None or resolve_agent_enabled is None
         else resolve_agent_enabled()
     )
-    written = write_status_html(
-        state_dir, config, state, now=now, agent_enabled=resolved_enabled
-    )
+    try:
+        written = write_status_html(
+            state_dir, config, state, now=now, agent_enabled=resolved_enabled
+        )
+    except OSError as exc:
+        print(f"ERROR: {exc}", file=err)
+        return EXIT_FAILED
     print(written, file=out)
     return EXIT_OK
 
@@ -150,6 +154,26 @@ def execute_render_status(
 def _switch(text: str | None) -> bool | None:
     """An ``on`` or ``off`` option as a boolean, or None when it was not given."""
     return None if text is None else text == "on"
+
+
+def _write_status_page(
+    state_dir: Path,
+    config: PrimerConfig,
+    state: PrimerState,
+    *,
+    now: datetime,
+    agent_enabled: bool | None,
+    err: TextIO,
+) -> bool:
+    """Write ``status.html`` and return True, or report the OSError and return False."""
+    try:
+        write_status_html(
+            state_dir, config, state, now=now, agent_enabled=agent_enabled
+        )
+    except OSError as exc:
+        print(f"ERROR: could not write status page: {exc}", file=err)
+        return False
+    return True
 
 
 def execute_set_target(
@@ -184,9 +208,10 @@ def execute_set_target(
         if new_config is None:
             return EXIT_USAGE
         save_config(args.state_dir, new_config)
-        write_status_html(
-            args.state_dir, new_config, state, now=now(), agent_enabled=None
-        )
+        if not _write_status_page(
+            args.state_dir, new_config, state, now=now(), agent_enabled=None, err=err
+        ):
+            return EXIT_FAILED
         given = (("state", args.state), ("show_usage", args.show_usage))
         changes = " ".join(
             f"{name}={value}" for name, value in given if value is not None
@@ -267,9 +292,10 @@ def execute_set_config(
         if new_config is None:
             return EXIT_USAGE
         save_config(args.state_dir, new_config)
-        write_status_html(
-            args.state_dir, new_config, state, now=now(), agent_enabled=None
-        )
+        if not _write_status_page(
+            args.state_dir, new_config, state, now=now(), agent_enabled=None, err=err
+        ):
+            return EXIT_FAILED
         print(f"Updated {CONFIG_FILENAME} in {args.state_dir}", file=out)
         return EXIT_OK
 
@@ -334,7 +360,10 @@ def execute_apply_schedule(
         except AgentError as exc:
             print(f"ERROR: {exc}", file=err)
             return EXIT_USAGE if isinstance(exc, InstallRefused) else EXIT_FAILED
-        write_status_html(state_dir, config, state, now=now(), agent_enabled=True)
+        if not _write_status_page(
+            state_dir, config, state, now=now(), agent_enabled=True, err=err
+        ):
+            return EXIT_FAILED
         print(
             f"Applied schedule to the {backend.label}: a tick every "
             f"{config.poll_minutes} min, at wake, and at login; state in {state_dir}",
@@ -383,49 +412,62 @@ def execute_install(
     state_dir: Path = args.state_dir
     if refuse_unsafe(state_dir):
         return EXIT_USAGE
-    try:
-        state = load_state(state_dir)
-    except StoreError as exc:
-        print(f"ERROR: {exc}", file=err)
-        return EXIT_USAGE
     created = ensure_private_dir(state_dir)
     if created is not None:
         print(f"ERROR: {created}", file=err)
         return EXIT_USAGE
-    config = build_installed_config(
-        poll_minutes=args.poll_minutes,
-        start=start,
-        enabled=enabled,
-        binaries=binaries,
-        model=args.model,
-        prompt=args.prompt,
-        weekly_floor=floor,
-    )
-    save_config(state_dir, config)
-    effective_state = state
-    if last_run is not None:
-        effective_state = PrimerState(
-            targets={
-                tid: record_manual_last_run(tstate, last_run)
-                if tid in enabled
-                else tstate
-                for tid, tstate in state.targets.items()
-            }
+
+    def _install() -> int:
+        try:
+            state = load_state(state_dir)
+        except StoreError as exc:
+            print(f"ERROR: {exc}", file=err)
+            return EXIT_USAGE
+        config = build_installed_config(
+            poll_minutes=args.poll_minutes,
+            start=start,
+            enabled=enabled,
+            binaries=binaries,
+            model=args.model,
+            prompt=args.prompt,
+            weekly_floor=floor,
         )
-        save_state(state_dir, effective_state)
-    backend = make_backend()
-    try:
-        backend.install(request)
-    except AgentError as exc:
-        print(f"ERROR: {exc}", file=err)
-        return EXIT_USAGE if isinstance(exc, InstallRefused) else EXIT_FAILED
-    write_status_html(state_dir, config, effective_state, now=now, agent_enabled=True)
-    print(
-        f"Installed the {backend.label}: a tick every {args.poll_minutes} min, at wake, "
-        f"and at login; state in {state_dir}",
-        file=out,
+        save_config(state_dir, config)
+        effective_state = state
+        if last_run is not None:
+            effective_state = PrimerState(
+                targets={
+                    tid: record_manual_last_run(tstate, last_run)
+                    if tid in enabled
+                    else tstate
+                    for tid, tstate in state.targets.items()
+                }
+            )
+            save_state(state_dir, effective_state)
+        backend = make_backend()
+        try:
+            backend.install(request)
+        except AgentError as exc:
+            print(f"ERROR: {exc}", file=err)
+            return EXIT_USAGE if isinstance(exc, InstallRefused) else EXIT_FAILED
+        if not _write_status_page(
+            state_dir, config, effective_state, now=now, agent_enabled=True, err=err
+        ):
+            return EXIT_FAILED
+        print(
+            f"Installed the {backend.label}: a tick every {args.poll_minutes} min, at wake, "
+            f"and at login; state in {state_dir}",
+            file=out,
+        )
+        return EXIT_OK
+
+    return run_exclusively(
+        state_dir,
+        _install,
+        lambda: EXIT_SKIPPED,
+        out=out,
+        err=err,
     )
-    return EXIT_OK
 
 
 def execute_uninstall(

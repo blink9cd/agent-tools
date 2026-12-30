@@ -52,8 +52,10 @@ class MultiTargetInstallAndSetTargetTest(unittest.TestCase):
         self.bin_dir.mkdir()
         self.claude = self.bin_dir / "claude"
         self.claude.write_bytes(b"#!/bin/sh\n")
+        self.claude.chmod(0o755)
         self.agy = self.bin_dir / "agy"
         self.agy.write_bytes(b"#!/bin/sh\n")
+        self.agy.chmod(0o755)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
